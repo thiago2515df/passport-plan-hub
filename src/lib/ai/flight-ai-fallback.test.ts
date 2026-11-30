@@ -33,3 +33,15 @@ describe("flight image model fallback", () => {
     expect(imageModelCandidates("primary","")).toEqual(["primary"]);
   });
 });
+
+it("only allows a named curated reserve chain and preserves the two explicit models", () => {
+  expect(imageModelCandidates("primary", "reserve,other", "auto:voos-visao")).toEqual(["primary", "reserve", "auto:voos-visao"]);
+  expect(imageModelCandidates("primary", "reserve", "auto:fast")).toEqual(["primary", "reserve"]);
+  expect(imageModelCandidates("primary", "reserve", "auto")).toEqual(["primary", "reserve"]);
+});
+it("keeps the quota explanation during a subsequent cooldown", async () => {
+  const invoke = vi.fn(async () => { throw { statusCode: 429, message: "Soonest reset ~73s" }; });
+  await expect(withFlightAiFallback(["primary"], invoke, "quota-persist", () => 1000)).rejects.toThrow("limite temporário");
+  await expect(withFlightAiFallback(["primary"], invoke, "quota-persist", () => 2000)).rejects.toThrow("limite temporário");
+  expect(invoke).toHaveBeenCalledTimes(1);
+});

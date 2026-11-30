@@ -136,7 +136,7 @@ export async function extractFlightFromImage({
 }): Promise<FlightImageAiExtraction> {
   return runExtraction({
     model: AI_IMAGE_MODEL,
-    fallbackModels: imageModelCandidates(AI_IMAGE_MODEL, process.env["FREELLMAPI_IMAGE_FALLBACK_MODELS"] ?? "gemini-3.5-flash").slice(1),
+    fallbackModels: imageModelCandidates(AI_IMAGE_MODEL, process.env["FREELLMAPI_IMAGE_FALLBACK_MODELS"] ?? "gemini-3.5-flash", process.env["FREELLMAPI_IMAGE_VISION_CHAIN"] ?? "").slice(1),
     content: [
       {
         type: "text",
