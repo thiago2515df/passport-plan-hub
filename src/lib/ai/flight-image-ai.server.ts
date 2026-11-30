@@ -1,5 +1,5 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { Output, generateText } from "ai";
+import { Output, generateText, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
 import { imageModelCandidates, withFlightAiFallback } from "./flight-ai-fallback";
 
@@ -89,7 +89,7 @@ async function runExtraction({
   model = AI_MODEL,
   fallbackModels = [],
 }: {
-  content: Array<{ type: "text"; text: string } | { type: "image"; image: URL }>;
+  content: Array<{ type: "text"; text: string } | { type: "file"; data: URL; mediaType: string }>;
   model?: string;
   fallbackModels?: string[];
 }): Promise<FlightImageAiExtraction> {
@@ -100,6 +100,7 @@ async function runExtraction({
 
   const provider = createOpenAI({ apiKey, baseURL: AI_BASE_URL });
   return withFlightAiFallback([model, ...fallbackModels], async (selectedModel) => {
+    try {
     const result = await generateText({
       model: provider.chat(selectedModel),
       messages: [{ role: "user", content }],
@@ -109,6 +110,13 @@ async function runExtraction({
       abortSignal: AbortSignal.timeout(30000),
     });
     return result.output;
+    } catch (error) {
+      if (NoObjectGeneratedError.isInstance(error)) {
+        console.warn("[flight-ai] invalid structured output", JSON.stringify({ model: selectedModel, reason: "invalid_output" }));
+        throw Object.assign(new Error("Invalid structured output from model"), { statusCode: 502 });
+      }
+      throw error;
+    }
   }, AI_BASE_URL + (fallbackModels.length ? "|image" : "|text"));
 }
 
@@ -148,7 +156,7 @@ export async function extractFlightFromImage({
           "Revise visualmente cada campo antes de responder: companhia, número do voo, origem, destino, datas, horários, duração, escalas, classe, bagagem e valores.",
         ].join("\n"),
       },
-      { type: "image", image: new URL(imageDataUrl) },
+      { type: "file", data: new URL(imageDataUrl), mediaType: /^data:(image\/[a-z0-9.+-]+);/i.exec(imageDataUrl)?.[1] ?? "image/png" },
     ],
   });
 }
