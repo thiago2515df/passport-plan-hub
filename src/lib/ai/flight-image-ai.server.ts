@@ -1,6 +1,7 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { Output, generateText } from "ai";
 import { z } from "zod";
+import { imageModelCandidates, withFlightAiFallback } from "./flight-ai-fallback";
 
 const AI_MODEL = process.env["FREELLMAPI_MODEL"]?.trim() || "auto";
 const AI_IMAGE_MODEL = process.env["FREELLMAPI_IMAGE_MODEL"]?.trim() || "gemini-3.6-flash";
@@ -39,32 +40,6 @@ const extractionSchema = z.strictObject({
 });
 
 export type FlightImageAiExtraction = z.infer<typeof extractionSchema>;
-
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-const statusOf = (error: unknown): number | undefined => {
-  const candidate = error as { statusCode?: unknown; status?: unknown };
-  const value = candidate?.statusCode ?? candidate?.status;
-  return typeof value === "number" ? value : undefined;
-};
-
-const safeDetail = (error: unknown): string | undefined => {
-  const message = error instanceof Error ? error.message.trim() : undefined;
-  return message && message.length > 0 && message.length <= 500 ? message : undefined;
-};
-
-const toUserError = (error: unknown, status: number | undefined): Error => {
-  const detail = safeDetail(error);
-  if (status === 401) return new Error("A chave unificada do FreeLLMAPI não foi aceita. Confira FREELLMAPI_API_KEY.");
-  if (status === 403) return new Error(detail || "O FreeLLMAPI recusou o acesso ao modelo configurado.");
-  if (status === 404) return new Error("O modelo configurado não está disponível no catálogo do FreeLLMAPI.");
-  if (status === 422 && /no_vision_model/i.test(detail ?? "")) return new Error("Nenhum modelo com visão está ativo no FreeLLMAPI. Ative um modelo Vision no painel.");
-  if (status === 429) return new Error("Os modelos disponíveis no FreeLLMAPI estão temporariamente em limite/cooldown. Tente novamente em instantes ou adicione mais chaves de provedores.");
-  if (status != null && status >= 500) return new Error("O FreeLLMAPI ou o provedor de IA está indisponível no momento. Tente novamente em instantes.");
-  if (status === 400) return new Error(detail || "A IA não conseguiu processar este conteúdo. Tente uma captura mais nítida.");
-  return new Error(detail || "A IA não conseguiu ler o conteúdo agora.");
-};
-
 
 function extractionPrompt(directionHint: "out" | "back" | "auto", source: "imagem" | "texto") {
   const directionInstruction = directionHint === "out"
@@ -112,9 +87,11 @@ function extractionPrompt(directionHint: "out" | "back" | "auto", source: "image
 async function runExtraction({
   content,
   model = AI_MODEL,
+  fallbackModels = [],
 }: {
   content: Array<{ type: "text"; text: string } | { type: "image"; image: URL }>;
   model?: string;
+  fallbackModels?: string[];
 }): Promise<FlightImageAiExtraction> {
   const apiKey = process.env["FREELLMAPI_API_KEY"]?.trim();
   if (!apiKey) {
@@ -122,27 +99,17 @@ async function runExtraction({
   }
 
   const provider = createOpenAI({ apiKey, baseURL: AI_BASE_URL });
-  const maxAttempts = 3;
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (attempt > 1) await sleep(Math.min(5_000, 700 * 2 ** (attempt - 2)));
-    try {
-      const result = await generateText({
-        model: provider.chat(model),
-        messages: [{ role: "user", content }],
-        output: Output.object({ schema: extractionSchema }),
-        providerOptions: { openai: { store: false } },
-      });
-      return result.output;
-    } catch (error) {
-      lastError = error;
-      const status = statusOf(error);
-      const retryable = status === 429 || (status != null && status >= 500 && status <= 599);
-      if (!retryable || attempt === maxAttempts) throw toUserError(error, status);
-    }
-  }
-  throw toUserError(lastError, statusOf(lastError));
+  return withFlightAiFallback([model, ...fallbackModels], async (selectedModel) => {
+    const result = await generateText({
+      model: provider.chat(selectedModel),
+      messages: [{ role: "user", content }],
+      output: Output.object({ schema: extractionSchema }),
+      providerOptions: { openai: { store: false } },
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(30000),
+    });
+    return result.output;
+  }, AI_BASE_URL + (fallbackModels.length ? "|image" : "|text"));
 }
 
 export async function extractFlightFromText({
@@ -169,6 +136,7 @@ export async function extractFlightFromImage({
 }): Promise<FlightImageAiExtraction> {
   return runExtraction({
     model: AI_IMAGE_MODEL,
+    fallbackModels: imageModelCandidates(AI_IMAGE_MODEL, process.env["FREELLMAPI_IMAGE_FALLBACK_MODELS"] ?? "gemini-3.5-flash").slice(1),
     content: [
       {
         type: "text",
