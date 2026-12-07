@@ -19,11 +19,17 @@ RUN bun run build
 
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-pil tesseract-ocr tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV NODE_ENV=production
+ENV FLIGHT_IMAGE_READER=local
 ENV HOST=0.0.0.0
 ENV PORT=3000
 
 COPY --from=build /app/.output ./.output
+COPY scripts/flight_image_local.py ./scripts/flight_image_local.py
 
 EXPOSE 3000
 CMD ["node", ".output/server/index.mjs"]
