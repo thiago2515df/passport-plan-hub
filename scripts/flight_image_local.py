@@ -46,6 +46,14 @@ def date(text):
     except ValueError:
         return None
 
+def itinerary_time(text):
+    """Parse a duration printed in a dedicated duration field, not from local clocks."""
+    durations = []
+    for hours, minutes in re.findall(r"\b(\d{1,2})\s*(?:H|:)\s*([0-5]\d)\b", text):
+        if int(hours) or int(minutes):
+            durations.append(f"{int(hours)}h {minutes}min")
+    return only(durations)
+
 def parse_azul_connection(text):
     """Read only expanded Azul legs with explicit per-leg airport/time rows."""
     heading = re.match(r"\s*(IDA|VOLTA)\b([^\n]*)", text)
@@ -60,6 +68,7 @@ def parse_azul_connection(text):
         return None
     arrival_line = re.search(r"(?m)^\s*CHEGADA[^\n]*", text)
     arrival_date = date(arrival_line.group(0)) if arrival_line else None
+    journey_duration = itinerary_time(arrival_line.group(0)) if arrival_line else None
     summary = text[:matches[0].start()]
     legs = []
     for i, match in enumerate(matches):
@@ -78,6 +87,7 @@ def parse_azul_connection(text):
                      "from":airport_from,"to":airport_to,"departureDate":depart_date if i == 0 else None,
                      "arrivalDate":arrival_date if i == len(matches)-1 else None,"departure":departure,"arrival":arrival,
                      "duration":f"{duration_match[1]}h {duration_match[2]}min" if duration_match else None,
+                     "journeyDuration":journey_duration if i == 0 else None,
                      "stops":None,"travelClass":None,"fareCategory":None,
                      "baggage":{"personal":None,"carryOn":None,"checked":None}})
     if not all(left["to"] == right["from"] for left,right in zip(legs,legs[1:])):
@@ -110,11 +120,16 @@ def parse(image):
         number = only(f"{a} {b}" for a,b in re.findall(r"\b("+"|".join(CODES)+r")\s*[- ]?\s*(\d{2,5})\b",flight))
         departures = re.findall(TIME, ocr(crop(.145,top,.205,bottom),7,"0123456789:"))
         arrivals = re.findall(TIME, ocr(crop(.359,top,.405,bottom),7,"0123456789:"))
+        center = ocr(crop(.215, max(0, top - .034), .35, min(1, bottom + .04)), 6)
+        direct = re.search(r"(?m)^\s*(?:VOO\s+)?DIRETO\s*$", center)
+        stop_count = only(re.findall(r"\b([1-9])\s*PARADAS?\b", center))
+        stops = ("Direto" if direct and not stop_count else
+                 ("1 parada" if stop_count == "1" else f"{stop_count} paradas") if stop_count and not direct else None)
         legs.append({"direction":direction,"airline":None,"flightNumber":number,
                      "from":codes[0] if len(codes)==2 else None,"to":codes[1] if len(codes)==2 else None,
                      "departureDate":date(header),"arrivalDate":None,
-                     "departure":only(departures),"arrival":only(arrivals),"duration":None,
-                     "stops":None,"travelClass":None,"fareCategory":None,
+                     "departure":only(departures),"arrival":only(arrivals),"duration":itinerary_time(center),
+                     "stops":stops,"travelClass":None,"fareCategory":None,
                      "baggage":{"personal":None,"carryOn":None,"checked":None}})
     if not any(l["from"] or l["flightNumber"] for l in legs):
         return None
