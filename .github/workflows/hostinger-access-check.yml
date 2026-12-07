@@ -1,0 +1,44 @@
+name: Conferir acesso à VPS Hostinger
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verificar:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      HOSTINGER_API_TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+    steps:
+      - name: Consultar somente a VPS do sistema
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirects(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          token = os.environ.pop("HOSTINGER_API_TOKEN", "")
+          if not token:
+              sys.exit("Cadastre HOSTINGER_API_TOKEN nos segredos do GitHub Actions.")
+          endpoint = "https://developers.hostinger.com/api/vps/v1/virtual-machines/2147435"
+          request = Request(endpoint, headers={"Authorization": "Bearer " + token,
+                                               "Accept": "application/json"}, method="GET")
+          try:
+              with build_opener(NoRedirects()).open(request, timeout=20) as response:
+                  if response.status != 200:
+                      sys.exit("A API retornou status inesperado.")
+                  print("Consulta à VPS autorizada. Nenhuma alteração foi feita.")
+          except HTTPError as error:
+              sys.exit(f"A consulta não foi autorizada ou não terminou (HTTP {error.code}).")
+          except (URLError, TimeoutError, ValueError):
+              sys.exit("Não foi possível concluir a consulta ao endereço oficial.")
+          PY
