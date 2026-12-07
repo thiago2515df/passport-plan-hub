@@ -25,6 +25,7 @@ const legSchema = z.object({
 });
 
 const extractedSchema = z.object({
+  source: z.literal("local").optional(),
   legs: z.array(legSchema).min(1).max(4),
   totalPrice: z.number().nonnegative().nullable(),
   perPersonPrice: z.number().nonnegative().nullable(),
@@ -125,7 +126,8 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
     await assertSearchPermission(context.supabase, context.userId, "search_flights");
 
     const imageDataUrl = normalizeDataUrl(data.imageDataUrl);
-    const raw = process.env["FLIGHT_IMAGE_READER"] === "local"
+    const useLocal = process.env["FLIGHT_IMAGE_READER"] === "local";
+    const raw = useLocal
       ? await (await import("./ai/flight-image-local.server")).extractFlightFromImageLocally(imageDataUrl)
       : await (await import("./ai/flight-image-ai.server")).extractFlightFromImage({
           imageDataUrl,
@@ -135,6 +137,7 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
     if (!raw.legs.length) throw new Error("A IA não retornou dados do voo.");
 
     const result = extractedSchema.parse({
+      source: useLocal ? "local" : undefined,
       legs: raw.legs.slice(0, 4).map((leg) => {
         const flightNumber = normalizeFlightNumber(toText(leg.flightNumber, 30));
         const airlineRaw = toText(leg.airline, 80);
@@ -169,7 +172,7 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
       notes: toNotes(raw.notes),
     });
 
-    if (!result.legs.some(leg => leg.from || leg.to || leg.flightNumber || leg.airline)) {
+    if (!result.legs.some(leg => leg.from || leg.to || leg.flightNumber || leg.airline || (useLocal && (leg.departure || leg.arrival)))) {
       throw new Error("Não consegui identificar um voo nessa imagem.");
     }
     return result;
