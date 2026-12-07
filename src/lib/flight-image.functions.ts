@@ -123,11 +123,13 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
     const { assertSearchPermission } = await import("./access.server");
     await assertSearchPermission(context.supabase, context.userId, "search_flights");
 
-    const { extractFlightFromImage } = await import("./ai/flight-image-ai.server.ts");
-    const raw = await extractFlightFromImage({
-      imageDataUrl: normalizeDataUrl(data.imageDataUrl),
-      directionHint: data.directionHint,
-    });
+    const imageDataUrl = normalizeDataUrl(data.imageDataUrl);
+    const raw = process.env["FLIGHT_IMAGE_READER"] === "local"
+      ? await (await import("./ai/flight-image-local.server")).extractFlightFromImageLocally(imageDataUrl)
+      : await (await import("./ai/flight-image-ai.server")).extractFlightFromImage({
+          imageDataUrl,
+          directionHint: data.directionHint,
+        });
 
     if (!raw.legs.length) throw new Error("A IA não retornou dados do voo.");
 
