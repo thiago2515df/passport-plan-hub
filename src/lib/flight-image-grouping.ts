@@ -8,12 +8,13 @@ export function groupImageFlightConnections(legs: Leg[]): ImportLeg[] {
   const result: ImportLeg[] = [];
   for (let i = 0; i < legs.length;) {
     const first = legs[i];
+    if (!first) break;
     const chain = [first];
     let j = i + 1;
     while (j < legs.length) {
       const next = legs[j];
       const previous = chain[chain.length - 1];
-      if (first.direction === "unknown" || next.direction !== first.direction ||
+      if (!next || !previous || first.direction === "unknown" || next.direction !== first.direction ||
           !/^[A-Z]{3}$/.test(previous.to) || previous.to !== next.from ||
           !/^[A-Z]{3}$/.test(next.to) || next.to === first.from) break;
       chain.push(next);
@@ -22,11 +23,11 @@ export function groupImageFlightConnections(legs: Leg[]): ImportLeg[] {
     if (chain.length === 1) {
       result.push({ leg: first });
     } else {
-      const last = chain[chain.length - 1];
+      const last = chain.at(-1) ?? first;
       const connectionDetails = chain.slice(0, -1).map((leg, index) => ({
         airport: leg.to,
         arrivalTime: leg.arrival ?? undefined,
-        departureTime: chain[index + 1].departure ?? undefined,
+        departureTime: chain[index + 1]?.departure ?? undefined,
       }));
       const count = connectionDetails.length;
       result.push({
