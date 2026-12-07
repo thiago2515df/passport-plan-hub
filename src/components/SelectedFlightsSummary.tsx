@@ -116,7 +116,7 @@ function SelectedFlightCard({
 
             <div className="selected-flight-duration">
               <div />
-              <span><Clock3 className="h-3.5 w-3.5" />{flight.duration || "Direto"}</span>
+              <span><Clock3 className="h-3.5 w-3.5" />{flight.duration || flight.stops || "—"}</span>
               <div />
             </div>
 
