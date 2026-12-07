@@ -38,7 +38,7 @@ def only(values):
     return next(iter(distinct)) if len(distinct) == 1 else None
 
 def date(text):
-    m = re.search(r"\b(\d{1,2})\s+(" + "|".join(MONTHS).upper().replace(" ", "|") + r")\.?\s+(20\d{2})\b", text)
+    m = re.search(r"\b(\d{1,2})\s+(?:DE\s+)?(" + "|".join(MONTHS).upper() + r")\.?\s+(?:DE\s+)?(20\d{2})\b", text)
     if not m:
         return None
     try:
@@ -46,10 +46,52 @@ def date(text):
     except ValueError:
         return None
 
+def parse_azul_connection(text):
+    """Read only expanded Azul legs with explicit per-leg airport/time rows."""
+    heading = re.match(r"\s*(IDA|VOLTA)\b([^\n]*)", text)
+    if not heading:
+        return None
+    direction = "out" if heading[1] == "IDA" else "back"
+    depart_date = date(heading[2])
+    if not depart_date:
+        return None
+    matches = list(re.finditer(r"\bAZUL\s+(AD)\s*[- ]?\s*(\d{2,5})\b", text))
+    if not 1 <= len(matches) <= 4:
+        return None
+    arrival_line = re.search(r"(?m)^\s*CHEGADA[^\n]*", text)
+    arrival_date = date(arrival_line.group(0)) if arrival_line else None
+    summary = text[:matches[0].start()]
+    legs = []
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        block = text[match.end():end]
+        rows = []
+        for line in block.splitlines():
+            row = re.match(r"\s*(" + TIME + r")\s+([A-Z]{3})(\s*)(?=[A-Z])", line)
+            if row and (row[3] or re.search(r"\b" + row[2] + r"\b", summary)):
+                rows.append((row[1], row[2]))
+        if len(rows) != 2 or rows[0][1] == rows[1][1]:
+            return None
+        (departure, airport_from), (arrival, airport_to) = rows
+        duration_match = re.search(r"\b(\d{1,2})H\s*([0-5]\d)\b", block)
+        legs.append({"direction":direction,"airline":"Azul Linhas Aéreas","flightNumber":f"AD {match[2]}",
+                     "from":airport_from,"to":airport_to,"departureDate":depart_date if i == 0 else None,
+                     "arrivalDate":arrival_date if i == len(matches)-1 else None,"departure":departure,"arrival":arrival,
+                     "duration":f"{duration_match[1]}h {duration_match[2]}min" if duration_match else None,
+                     "stops":None,"travelClass":None,"fareCategory":None,
+                     "baggage":{"personal":None,"carryOn":None,"checked":None}})
+    if not all(left["to"] == right["from"] for left,right in zip(legs,legs[1:])):
+        return None
+    return {"legs":legs,"totalPrice":None,"perPersonPrice":None,"currency":None,"confidence":0.5,
+            "notes":["Leitura local: confira cada trecho, a conexão e as datas. Não há preço legível neste formato."]}
+
 def parse(image):
     # Only interpret the known layout: clear IDA and VOLTA headings on the left
     # and a POR PESSOA / TOTAL sidebar on the right. Unknown layouts need review.
-    if not 2.5 <= image.width / image.height <= 4.5:
+    ratio = image.width / image.height
+    if 0.55 <= ratio <= 1.8:
+        return parse_azul_connection(ocr(image, 6))
+    if not 2.5 <= ratio <= 4.5:
         return None
     def crop(x0, y0, x1, y1):
         return image.crop(tuple(round(f * n) for f, n in [(x0, image.width), (y0, image.height),
