@@ -37,7 +37,7 @@ export function groupImageFlightConnections(legs: Leg[]): ImportLeg[] {
           to: last.to,
           arrival: last.arrival,
           arrivalDate: last.arrivalDate,
-          duration: "",
+          duration: first.journeyDuration || "",
           stops: count === 1 ? "1 parada" : `${count} paradas`,
           baggage: { personal: null, carryOn: null, checked: null },
         },
