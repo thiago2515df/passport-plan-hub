@@ -2,9 +2,12 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import type { FlightImageAiExtraction } from "./flight-image-ai.server";
 
+type LocalLeg = FlightImageAiExtraction["legs"][number] & { journeyDuration?: string | null };
+type LocalExtraction = Omit<FlightImageAiExtraction, "legs"> & { legs: LocalLeg[] };
+
 let active = 0;
 
-export async function extractFlightFromImageLocally(imageDataUrl: string): Promise<FlightImageAiExtraction> {
+export async function extractFlightFromImageLocally(imageDataUrl: string): Promise<LocalExtraction> {
   const match = /^data:image\/(?:png|jpe?g|webp);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(imageDataUrl);
   if (!match) throw new Error("Envie uma imagem PNG, JPG ou WebP.");
   const image = Buffer.from(match[1], "base64");
@@ -29,7 +32,7 @@ export async function extractFlightFromImageLocally(imageDataUrl: string): Promi
       child.stdin?.on("error", () => { /* execFile reports premature exit in the callback. */ });
       child.stdin?.end(image);
     });
-    const result = JSON.parse(output) as FlightImageAiExtraction | null;
+    const result = JSON.parse(output) as LocalExtraction | null;
     if (!result) throw new Error("O leitor local ainda não reconhece este formato. Preencha os campos manualmente.");
     return result;
   } finally {
