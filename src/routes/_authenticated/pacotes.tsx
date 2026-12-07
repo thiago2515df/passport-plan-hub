@@ -64,6 +64,7 @@ const imageLegToFlight = (
   direction: "out" | "back",
   fallbackDate: string,
   index: number,
+  preserveMissing = false,
 ): Flight => {
   const baggage = {
     ...(leg.baggage.personal != null ? { personal: leg.baggage.personal } : {}),
@@ -83,8 +84,8 @@ const imageLegToFlight = (
     to: leg.to || "",
     departure: leg.departure || "",
     arrival: leg.arrival || "",
-    departureDate: leg.departureDate || fallbackDate,
-    arrivalDate: leg.arrivalDate || leg.departureDate || fallbackDate,
+    departureDate: leg.departureDate || (preserveMissing ? "" : fallbackDate),
+    arrivalDate: leg.arrivalDate || (preserveMissing ? "" : leg.departureDate || fallbackDate),
     duration: leg.duration || "",
     stops: leg.stops || "",
     price: 0,
@@ -529,7 +530,7 @@ function Index() {
       assignments.push({
         direction,
         flight: {
-          ...imageLegToFlight(leg, direction, direction === "out" ? s.checkin : s.checkout, index),
+          ...imageLegToFlight(leg, direction, direction === "out" ? s.checkin : s.checkout, index, data.source === "local"),
           connections,
           connectionDetails,
         },
