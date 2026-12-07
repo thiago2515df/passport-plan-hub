@@ -42,6 +42,11 @@ export function FlightImageImporter({
       const result = await analyze({ data: { imageDataUrl, directionHint: direction } });
       onImported(result);
       const legs = result.legs.length;
+      if (result.source === "local") {
+        const missing = result.legs.some(leg => !leg.flightNumber || !leg.departureDate || !leg.departure || !leg.arrival) || result.totalPrice == null;
+        setMessage(missing ? "✓ Leitura local concluída. Confira os dados e complete os campos ausentes." : "✓ Leitura local concluída. Confira os dados antes de salvar.");
+        return;
+      }
       setMessage(`✓ IA identificou ${legs === 1 ? "1 trecho" : `${legs} trechos`}${result.totalPrice != null ? " e o valor total" : ""}. Confira os dados abaixo.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível analisar a imagem.");
