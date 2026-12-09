@@ -519,9 +519,9 @@ function Index() {
     imported.forEach(({ leg, connections, connectionDetails }, index) => {
       let direction: "out" | "back";
       if (leg.direction === "out" || leg.direction === "back") direction = leg.direction;
-      else if (!used.has(sourceDirection)) direction = sourceDirection;
+      else if (data.source === "local" || !used.has(sourceDirection)) direction = sourceDirection;
       else direction = sourceDirection === "out" ? "back" : "out";
-      if (used.has(direction) && leg.direction === "unknown" && imported.length > 1) {
+      if (data.source !== "local" && used.has(direction) && leg.direction === "unknown" && imported.length > 1) {
         const other = direction === "out" ? "back" : "out";
         if (!used.has(other)) direction = other;
       }
