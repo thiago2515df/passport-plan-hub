@@ -137,9 +137,36 @@ def hours_field(text):
     hours = only(re.findall(r"\b(\d{1,2})\s*H\b(?!\s*\d)", text))
     return f"{int(hours)}h" if hours and int(hours) else None
 
+def compact_cards(lines, direction, airline, departure_date):
+    """Read a compact airline card even when OCR puts its status on another row."""
+    legs = []
+    time_row = re.compile(r"^[^A-Z0-9]*(" + TIME + r")\s*(.*?)\s*(" + TIME + r")[^A-Z0-9]*$")
+    city_codes = re.compile(r"^([A-Z]{3})\s+(?:[A-Z0-9<>-]{1,2}\s+)?([A-Z]{3})$")
+    flight_code = r"(?<![A-Z])(" + "|".join(CODES) + r")\s*[- ]?\s*(\d{2,5})\b"
+    for i, line in enumerate(lines[:-1]):
+        clock = time_row.fullmatch(line)
+        if not clock:
+            continue
+        airports = city_codes.fullmatch(lines[i + 1])
+        if not airports or airports[1] == airports[2]:
+            continue
+        # Don't let another card donate its status or header.
+        labels = lines[i + 2] if i + 2 < len(lines) and not re.search(TIME, lines[i + 2]) else ""
+        status = printed_status(labels)
+        duration = hours_field(clock[2])
+        header = lines[i - 1] if i else ""
+        number = only(f"{code} {digits}" for code, digits in re.findall(flight_code, header))
+        if not (airline or number) or not (duration or status):
+            continue
+        # A cropped header can show day/month without a year: don't guess the year.
+        legs.append(generic_leg(direction, airline, number, airports[1], airports[2],
+                                clock[1], clock[3], departure_date or date(header),
+                                duration=duration, stops=status))
+    return legs
+
 def generic_read(text, sparse=""):
     # Restrict airport-less and unlabeled pairs to recognizable flight cards.
-    airline = next((name for pat,name in [(r"\bLATAM\b","LATAM Airlines"),
+    airline = next((name for pat,name in [(r"\bLATAM(?:\s*PASS)?\b","LATAM Airlines"),
                   (r"\bGOL\b","GOL Linhas Aéreas"),(r"\bAZUL\b","Azul Linhas Aéreas"),
                   (r"\bTAP\b","TAP Air Portugal"),(r"\bAVIANCA\b","Avianca")]
                   if re.search(pat, text+"\n"+sparse)),None)
@@ -195,6 +222,8 @@ def generic_read(text, sparse=""):
                 center=line[line.find(pair[0])+5:line.rfind(pair[1])]
                 legs.append(generic_leg(direction,airline,None,route[1],route[3],pair[0],pair[1],
                                         departure_date,None,hours_field(center),printed_status(route[2])))
+        if not any(x["direction"]==direction for x in legs):
+            legs.extend(compact_cards(lines, direction, airline, departure_date))
         if not markers and not any(x["direction"]==direction for x in legs) and (airline or headings):
             # Unknown format: use only explicit departure/arrival labels rather than pairing unrelated clocks.
             departure = only(re.findall(r"\b(?:SAIDA|PARTIDA|EMBARQUE)\s*:?\s*("+TIME+r")",section))
