@@ -82,5 +82,11 @@ class FlexibleFlightParserTests(unittest.TestCase):
         r=flexible_read("VOLTA\nVOO\nORIGEM BSB\nDESTINO JPA\nCHEGADA 23:25\nR$ 130,00")
         self.assertIsNone(r["totalPrice"])
 
+    def test_misread_total_never_becomes_destination(self):
+        from flight_image_local import flexible_read
+        r = flexible_read("VOO\nSAIDA 08:55\nTO TAL BRL 535,31")
+        self.assertIsNotNone(r)
+        self.assertIsNone(r["legs"][0]["to"])
+
 if __name__ == "__main__":
     unittest.main()

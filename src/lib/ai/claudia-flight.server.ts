@@ -35,7 +35,7 @@ const extractionSchema = z.strictObject({
 
 export type ClaudiaFlightExtraction = z.infer<typeof extractionSchema>;
 
-function prompt(directionHint: "out" | "back" | "auto", source: "imagem" | "texto") {
+function prompt(directionHint: "out" | "back" | "auto") {
   const directionInstruction = directionHint === "out"
     ? "Este conteúdo foi enviado no campo de IDA. Se houver apenas um trecho, classifique-o como out."
     : directionHint === "back"
@@ -43,7 +43,7 @@ function prompt(directionHint: "out" | "back" | "auto", source: "imagem" | "text
       : "Identifique ida e volta pelo conteúdo disponível.";
 
   return [
-    `Leia este ${source} como uma cotação ou passagem aérea e extraia apenas informações realmente visíveis.`,
+    `Leia este texto como uma cotação ou passagem aérea e extraia apenas informações realmente visíveis.`,
     directionInstruction,
     "Não invente dados.",
     "Identifique a companhia também pelo prefixo do voo: LA/JJ=LATAM Airlines, G3=GOL Linhas Aéreas, AD=Azul Linhas Aéreas, 2Z=Voepass, TP=TAP Air Portugal, AR=Aerolíneas Argentinas, AV=Avianca, CM=Copa Airlines.",
@@ -89,28 +89,8 @@ export async function claudiaExtractFlightFromText({
 }): Promise<ClaudiaFlightExtraction> {
   return claudiaJson({
     system: "Você é Claudia, assistente de viagens da Excursão Brasília. Sua tarefa é ler cotações aéreas com precisão e devolver somente JSON válido.",
-    prompt: prompt(directionHint, "texto"),
+    prompt: prompt(directionHint),
     content: [{ type: "text", text }],
-    schema: extractionSchema,
-  });
-}
-
-export async function claudiaExtractFlightFromImage({
-  imageDataUrl,
-  directionHint,
-}: {
-  imageDataUrl: string;
-  directionHint: "out" | "back" | "auto";
-}): Promise<ClaudiaFlightExtraction> {
-  const match = imageDataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
-  if (!match) throw new Error("Envie uma imagem PNG, JPG ou WebP.");
-  const mediaType = match[1] === "image/jpg" ? "image/jpeg" : match[1];
-  const data = match[2];
-
-  return claudiaJson({
-    system: "Você é Claudia, assistente de viagens da Excursão Brasília. Sua tarefa é ler prints e cotações aéreas com precisão e devolver somente JSON válido.",
-    prompt: prompt(directionHint, "imagem"),
-    content: [{ type: "image", mediaType, data }],
     schema: extractionSchema,
   });
 }

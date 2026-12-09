@@ -24,7 +24,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
-ENV FLIGHT_IMAGE_READER=local
 ENV HOST=0.0.0.0
 ENV PORT=3000
 

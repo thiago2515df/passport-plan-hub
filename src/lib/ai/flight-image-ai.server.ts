@@ -1,10 +1,9 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { Output, generateText, NoObjectGeneratedError } from "ai";
 import { z } from "zod";
-import { imageModelCandidates, withFlightAiFallback } from "./flight-ai-fallback";
+import { withFlightAiFallback } from "./flight-ai-fallback";
 
 const AI_MODEL = process.env["FREELLMAPI_MODEL"]?.trim() || "auto";
-const AI_IMAGE_MODEL = process.env["FREELLMAPI_IMAGE_MODEL"]?.trim() || "gemini-3.6-flash";
 const AI_BASE_URL = process.env["FREELLMAPI_BASE_URL"]?.trim() || "http://freellmapi:3001/v1";
 
 const baggageSchema = z.strictObject({
@@ -41,7 +40,7 @@ const extractionSchema = z.strictObject({
 
 export type FlightImageAiExtraction = z.infer<typeof extractionSchema>;
 
-function extractionPrompt(directionHint: "out" | "back" | "auto", source: "imagem" | "texto") {
+function extractionPrompt(directionHint: "out" | "back" | "auto") {
   const directionInstruction = directionHint === "out"
     ? "Este conteúdo foi enviado no campo de IDA. Se houver apenas um trecho, classifique-o como out."
     : directionHint === "back"
@@ -49,7 +48,7 @@ function extractionPrompt(directionHint: "out" | "back" | "auto", source: "image
       : "Identifique ida e volta pelo conteúdo disponível.";
 
   return [
-    `Você é um especialista em leitura de passagens aéreas e rodoviárias. Analise ${source === "imagem" ? "a imagem inteira" : "o texto inteiro"} e extraia SOMENTE informações realmente visíveis.`,
+    `Você é um especialista em leitura de passagens aéreas e rodoviárias. Analise o texto inteiro e extraia SOMENTE informações realmente visíveis.`,
     directionInstruction,
     "REGRA PRINCIPAL: nunca invente, complete, suponha ou corrija informações que não estejam claramente presentes. Se não conseguir confirmar um campo, retorne null.",
     "",
@@ -78,8 +77,6 @@ function extractionPrompt(directionHint: "out" | "back" | "auto", source: "image
     "",
     "MODALIDADE — se o conteúdo for rodoviário (rodoviária, convencional/leito, empresa de ônibus, rota terrestre), não invente número de voo ou aeroporto.",
     "",
-    "LEITURA VISUAL — leia cabeçalhos, rodapés, caixas laterais, textos pequenos, preço destacado, número abaixo do logo e informações expandidas.",
-    "",
     "VALIDAÇÃO FINAL — antes de responder confira: companhia, número do voo, origem, destino, datas, horários, duração, escalas, classe, bagagens e preços. Se algo não estiver claramente legível, deixe null.",
   ].join("\n");
 }
@@ -87,11 +84,9 @@ function extractionPrompt(directionHint: "out" | "back" | "auto", source: "image
 async function runExtraction({
   content,
   model = AI_MODEL,
-  fallbackModels = [],
 }: {
-  content: Array<{ type: "text"; text: string } | { type: "file"; data: URL; mediaType: string }>;
+  content: Array<{ type: "text"; text: string }>;
   model?: string;
-  fallbackModels?: string[];
 }): Promise<FlightImageAiExtraction> {
   const apiKey = process.env["FREELLMAPI_API_KEY"]?.trim();
   if (!apiKey) {
@@ -99,7 +94,7 @@ async function runExtraction({
   }
 
   const provider = createOpenAI({ apiKey, baseURL: AI_BASE_URL });
-  return withFlightAiFallback([model, ...fallbackModels], async (selectedModel) => {
+  return withFlightAiFallback([model], async (selectedModel) => {
     try {
     const result = await generateText({
       model: provider.chat(selectedModel),
@@ -117,7 +112,7 @@ async function runExtraction({
       }
       throw error;
     }
-  }, AI_BASE_URL + (fallbackModels.length ? "|image" : "|text"));
+  }, AI_BASE_URL + "|text");
 }
 
 export async function extractFlightFromText({
@@ -131,32 +126,6 @@ export async function extractFlightFromText({
   if (!clean) throw new Error("Cole a mensagem ou os dados da passagem.");
   if (clean.length > 20_000) throw new Error("O texto é muito grande. Envie apenas a parte da cotação ou passagem.");
   return runExtraction({
-    content: [{ type: "text", text: `${extractionPrompt(directionHint, "texto")}\n\nCONTEÚDO PARA LER:\n${clean}` }],
-  });
-}
-
-export async function extractFlightFromImage({
-  imageDataUrl,
-  directionHint,
-}: {
-  imageDataUrl: string;
-  directionHint: "out" | "back" | "auto";
-}): Promise<FlightImageAiExtraction> {
-  return runExtraction({
-    model: AI_IMAGE_MODEL,
-    fallbackModels: imageModelCandidates(AI_IMAGE_MODEL, process.env["FREELLMAPI_IMAGE_FALLBACK_MODELS"] ?? "gemini-3.5-flash", process.env["FREELLMAPI_IMAGE_VISION_CHAIN"] ?? "").slice(1),
-    content: [
-      {
-        type: "text",
-        text: [
-          extractionPrompt(directionHint, "imagem"),
-          "Leia apenas o que estiver claramente visível na imagem.",
-          "Não deduza, não complete e não corrija dados por conta própria.",
-          "Se um horário, aeroporto, duração, preço ou outra informação não estiver legível, retorne null nesse campo.",
-          "Revise visualmente cada campo antes de responder: companhia, número do voo, origem, destino, datas, horários, duração, escalas, classe, bagagem e valores.",
-        ].join("\n"),
-      },
-      { type: "file", data: new URL(imageDataUrl), mediaType: /^data:(image\/[a-z0-9.+-]+);/i.exec(imageDataUrl)?.[1] ?? "image/png" },
-    ],
+    content: [{ type: "text", text: `${extractionPrompt(directionHint)}\n\nCONTEÚDO PARA LER:\n${clean}` }],
   });
 }

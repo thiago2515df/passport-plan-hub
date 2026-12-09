@@ -253,6 +253,8 @@ def parse_precise(image):
                                                          (x1, image.width), (y1, image.height)]))
     headers = [ocr(crop(0, a, .76, b)) for a, b in ((.025,.22),(.50,.70))]
     costs = ocr(crop(.79,.075,.974,.46), 6)
+    if "POR PESSOA" not in costs:
+        costs = ocr(crop(.74,0,.98,.47), 6)
     if not re.search(r"\bIDA\b",headers[0]) or not re.search(r"\bVOLTA\b",headers[1]) or "POR PESSOA" not in costs:
         return None
     def money(pattern):
@@ -263,8 +265,13 @@ def parse_precise(image):
         codes = list(dict.fromkeys(re.findall(r"\b([A-Z]{3})\s+-\s+[A-Z]",header)))
         flight = ocr(crop(.065,top,.124,bottom), 7, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ")
         number = only(f"{a} {b}" for a,b in re.findall(r"\b("+"|".join(CODES)+r")\s*[- ]?\s*(\d{2,5})\b",flight))
+        if number is None:
+            wide_flight = ocr(crop(.058, max(0, top - .05), .136, min(1, bottom + .049)),
+                              7, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ")
+            number = only(f"{a} {b}" for a,b in re.findall(
+                r"\b("+"|".join(CODES)+r")\s*[- ]?\s*(\d{2,5})\b", wide_flight))
         departures = re.findall(TIME, ocr(crop(.145,top,.205,bottom),7,"0123456789:"))
-        arrivals = re.findall(TIME, ocr(crop(.359,top,.405,bottom),7,"0123456789:"))
+        arrivals = re.findall(TIME, ocr(crop(.343,top,.412,bottom),7,"0123456789:"))
         center = ocr(crop(.215, max(0, top - .034), .35, min(1, bottom + .04)), 6)
         direct = re.search(r"(?m)^\s*(?:VOO\s+)?DIRETO\s*$", center)
         stop_count = only(re.findall(r"\b([1-9])\s*PARADAS?\b", center))
@@ -327,7 +334,7 @@ def text_fields(text):
         status = "Direto"
     if not status and re.search(r"\b(?:COM CONEXAO|1 CONEXAO)\b", text) and not re.search(r"\bDIR[EA]TO\b", text):
         status = "Com conexão"
-    return {"from": endpoint("ORIGEM|FROM"), "to": endpoint("DESTINO|TO"),
+    return {"from": endpoint("ORIGEM|FROM(?=\\s*:)"), "to": endpoint("DESTINO|TO(?=\\s*:)"),
             "departure": clock("SAIDA|PARTIDA|EMBARQUE|DECOLAGEM|DEPARTURE"),
             "arrival": clock("CHEGADA|DESEMBARQUE|POUSO|ARRIVAL"), "flightNumber": number,
             "duration": hours_field(printed_duration or separate_duration or ""), "stops": status}
