@@ -88,5 +88,32 @@ class FlexibleFlightParserTests(unittest.TestCase):
         self.assertIsNotNone(r)
         self.assertIsNone(r["legs"][0]["to"])
 
+    def test_reservation_summary_reads_both_dates_clocks_and_total(self):
+        from flight_image_local import reservation_rows
+        r = reservation_rows(
+            "SUA RESERVA\nAEREO R$ 930,13\n"
+            "SEX, 22 JAN 2027 (2 ADULTOS)\nBSB (BRASILIA) → BPS(PORTO SEGURO)\n09:40 11:10\n"
+            "TER, 26 JAN 2027 (2 ADULTOS)\nBPS (PORTO SEGURO) — BSB (BRASILIA)\n17:30 23:25\n"
+            "TAXAS BRL 161,05\n— BRL 934,13", "TOTAL\nBRL 934,13")
+        self.assertEqual([(l["direction"], l["from"], l["to"], l["departureDate"], l["departure"], l["arrival"])
+                          for l in r["legs"]], [
+            ("out", "BSB", "BPS", "2027-01-22", "09:40", "11:10"),
+            ("back", "BPS", "BSB", "2027-01-26", "17:30", "23:25")])
+        self.assertEqual(r["totalPrice"], 934.13)
+        self.assertIsNone(r["perPersonPrice"])
+        self.assertTrue(all(l["flightNumber"] is None and l["stops"] is None for l in r["legs"]))
+
+    def test_reservation_summary_does_not_take_clocks_from_next_leg(self):
+        from flight_image_local import reservation_rows
+        r = reservation_rows(
+            "22 JAN 2027\nCWB (CURITIBA) > BSB (BRASILIA)\n09:40\n"
+            "26 JAN 2027\nBSB (BRASILIA) > SSA (SALVADOR)\n17:30 23:25", "")
+        first, second = r["legs"]
+        self.assertIsNone(first["departure"])
+        self.assertIsNone(first["arrival"])
+        self.assertEqual(second["departure"], "17:30")
+        self.assertEqual([first["direction"], second["direction"]], ["unknown", "unknown"])
+
+
 if __name__ == "__main__":
     unittest.main()

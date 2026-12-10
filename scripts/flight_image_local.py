@@ -168,6 +168,33 @@ def compact_cards(lines, direction, airline, departure_date):
                                 duration=duration, stops=status))
     return legs
 
+def reservation_rows(text, sparse):
+    """Read dated route rows in a compact booking summary, even without flight IDs."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    header = re.compile(r"^(?:(IDA|VOLTA)\b[ ,:–-]*)?(?:SEG|TER|QUA|QUI|SEX|SAB|DOM)?[ .,]*\d{1,2}\s+[A-Z]{3}\s+20\d{2}\b")
+    route = re.compile(r"\b([A-Z]{3})\s*\([^()\n]+\)\s*(?:[→➝➔>–—–-]+|\s)\s*([A-Z]{3})\s*\([^()\n]+\)")
+    legs = []
+    for i, line in enumerate(lines[:-1]):
+        h = header.match(line)
+        day = date(line) if h else None
+        if not day:
+            continue
+        r = route.search(lines[i + 1])
+        if not r or r[1] == r[2]:
+            continue
+        clock_row = lines[i + 2] if i + 2 < len(lines) else ""
+        clocks = re.fullmatch(r"(" + TIME + r")\s+(" + TIME + r")", clock_row)
+        direction = {"IDA": "out", "VOLTA": "back"}.get(h[1], "unknown")
+        legs.append(generic_leg(direction, None, None, r[1], r[2],
+                                clocks[1] if clocks else None, clocks[2] if clocks else None, day))
+    if len(legs) == 2 and legs[0]["direction"] == legs[1]["direction"] == "unknown":
+        first, second = legs
+        if first["from"] == second["to"] and first["to"] == second["from"] and first["departureDate"] < second["departureDate"]:
+            first["direction"], second["direction"] = "out", "back"
+    # Quotation amounts must be explicitly labeled; sparse OCR often isolates TOTAL.
+    return generic_result(legs, text + "\n" + sparse)
+
+
 def generic_read(text, sparse=""):
     # Restrict airport-less and unlabeled pairs to recognizable flight cards.
     airline = next((name for pat,name in [(r"\bLATAM(?:\s*PASS)?\b","LATAM Airlines"),
@@ -505,7 +532,7 @@ def parse(image):
         except (subprocess.SubprocessError,OSError):
             return ""
     block, sparse = attempt(6), attempt(11)
-    primary = generic_read(block,sparse) or generic_read(sparse)
+    primary = generic_read(block,sparse) or generic_read(sparse) or reservation_rows(block,sparse)
     extra = flexible_read(block)
     if primary and all(l["from"] and l["to"] and l["departure"] and l["arrival"] for l in primary["legs"]):
         return reconcile(primary,extra)
