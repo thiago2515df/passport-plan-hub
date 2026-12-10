@@ -115,5 +115,32 @@ class FlexibleFlightParserTests(unittest.TestCase):
         self.assertEqual([first["direction"], second["direction"]], ["unknown", "unknown"])
 
 
+    def test_gol_badge_requires_text_not_just_an_orange_circle(self):
+        from unittest.mock import patch
+        from PIL import Image, ImageDraw
+        from flight_image_local import read_gol_badge
+        crop = Image.new("RGB", (40, 40), "white")
+        ImageDraw.Draw(crop).ellipse((7, 7, 33, 33), fill=(255, 89, 0))
+        with patch("flight_image_local.ocr", return_value="AZUL"):
+            self.assertFalse(read_gol_badge(crop))
+        with patch("flight_image_local.ocr", return_value=" GOL "):
+            self.assertTrue(read_gol_badge(crop))
+            self.assertFalse(read_gol_badge(Image.new("RGB", (40, 40), "white")))
+
+    def test_reservation_airline_uses_only_the_matching_route_row(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from flight_image_local import enrich_reservation_airline, generic_leg
+        image = Image.new("RGB", (400, 420), "white")
+        first = generic_leg("out", None, None, "BSB", "BPS")
+        second = generic_leg("back", None, None, "BPS", "BSB")
+        words = [("BSB", 583, 526, 88, 38), ("BPS(PORTO", 1096, 528, 234, 47),
+                 ("BPS", 582, 870, 86, 38), ("BSB", 1146, 870, 87, 38)]
+        with patch("flight_image_local.read_gol_badge", side_effect=[True, False]):
+            enrich_reservation_airline(image, {"legs": [first, second]}, words)
+        self.assertEqual(first["airline"], "GOL Linhas Aéreas")
+        self.assertIsNone(second["airline"])
+
+
 if __name__ == "__main__":
     unittest.main()

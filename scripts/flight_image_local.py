@@ -20,9 +20,12 @@ TIME = r"\b(?:[01]\d|2[0-3]):[0-5]\d\b"
 def clean(text):
     return "".join(ch for ch in unicodedata.normalize("NFD", text) if not unicodedata.combining(ch)).upper()
 
+def ocr_scale(image):
+    return min(4, max(1, 2800 / image.width), 2400 / image.height)
+
 def ocr(image, mode=11, whitelist=None, tsv=False):
     image = ImageOps.autocontrast(ImageOps.grayscale(image), cutoff=1)
-    scale = min(4, max(1, 2800 / image.width), 2400 / image.height)
+    scale = ocr_scale(image)
     image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
     image = ImageOps.expand(image, border=12, fill=255)
     buf = io.BytesIO()
@@ -519,6 +522,53 @@ def reconcile(primary, extra):
     return primary
 
 
+def read_gol_badge(crop):
+    # Color locates the badge, never establishes the airline by itself.
+    rgb = crop.convert("RGB")
+    if rgb.width * rgb.height > 36_000:
+        return False
+    pixels = iter(rgb.tobytes())
+    mask = Image.new("L", rgb.size)
+    mask.putdata([255 if r > 185 and 35 < g < 180 and b < 95 and r > g + 45 else 0
+                  for r, g, b in zip(pixels, pixels, pixels)])
+    bounds = mask.getbbox()
+    if not bounds:
+        return False
+    x, y, right, bottom = bounds
+    w, h = right - x, bottom - y
+    if min(w, h) < 12 or not .8 <= w / h <= 1.2:
+        return False
+    if not .40 <= mask.crop(bounds).histogram()[255] / (w * h) <= .85:
+        return False
+    word = rgb.crop((x + round(w * .075), y + round(h * .296),
+                     right - round(w * .04), y + round(h * .704)))
+    word = ImageOps.invert(word.convert("L")).resize((161, 77), Image.Resampling.LANCZOS)
+    return ocr(word, 7).strip() == "GOL" or ocr(word, 8).strip() == "GOL"
+
+
+def enrich_reservation_airline(image, result, words):
+    scale = ocr_scale(image)
+    def has_code(word, code):
+        return re.match(re.escape(code) + r"(?:$|\()", word[0]) is not None
+    for leg in result["legs"][:2]:
+        if leg["airline"] or not leg["from"] or not leg["to"]:
+            continue
+        pairs = [(a, b) for a in words if has_code(a, leg["from"])
+                 for b in words if has_code(b, leg["to"])
+                 and b[1] > a[1] + a[3] and abs(b[2] - a[2]) <= max(a[4], b[4]) * .65]
+        if len(pairs) != 1:
+            continue
+        a, _ = pairs[0]
+        x = (a[1] - a[3] / 2 - 12) / scale
+        y = (a[2] - 12) / scale
+        h = max(1, a[4] / scale)
+        region = (max(0, int(x - 9 * h)), max(0, int(y - 2 * h)),
+                  min(image.width, int(x - h)), min(image.height, int(y + 2.3 * h)))
+        if region[0] < region[2] and region[1] < region[3] and read_gol_badge(image.crop(region)):
+            leg["airline"] = "GOL Linhas Aéreas"
+    return result
+
+
 def parse(image):
     try:
         precise = parse_precise(image)
@@ -532,7 +582,14 @@ def parse(image):
         except (subprocess.SubprocessError,OSError):
             return ""
     block, sparse = attempt(6), attempt(11)
-    primary = generic_read(block,sparse) or generic_read(sparse) or reservation_rows(block,sparse)
+    primary = generic_read(block,sparse) or generic_read(sparse)
+    if not primary:
+        primary = reservation_rows(block,sparse)
+        if primary:
+            try:
+                enrich_reservation_airline(image, primary, read_words(attempt(6, tsv=True)))
+            except (subprocess.SubprocessError, OSError):
+                pass  # A logo failure must not discard the itinerary.
     extra = flexible_read(block)
     if primary and all(l["from"] and l["to"] and l["departure"] and l["arrival"] for l in primary["legs"]):
         return reconcile(primary,extra)
