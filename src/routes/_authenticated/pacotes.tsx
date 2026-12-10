@@ -22,6 +22,7 @@ import { FlightPicker } from "@/components/FlightPicker";
 import { SelectedFlightsSummary } from "@/components/SelectedFlightsSummary";
 import { FlightImageImporter } from "@/components/FlightImageImporter";
 import type { FlightImageExtraction } from "@/lib/flight-image.functions";
+import { groupImageFlightConnections } from "@/lib/flight-image-grouping";
 import { paginateHotels } from "@/lib/result-pagination";
 import { flightToTransportLeg } from "@/lib/customer-itinerary";
 import { restoreProposalFlights, restoreProposalFlightOptions, savedFlightSnapshot, savedFlightOptionsSnapshot, primaryFlightsFromOptions, toggleFlightOption, fullFlightPrice } from "@/lib/proposal-edit-flights";
@@ -63,6 +64,7 @@ const imageLegToFlight = (
   direction: "out" | "back",
   fallbackDate: string,
   index: number,
+  preserveMissing = false,
 ): Flight => {
   const baggage = {
     ...(leg.baggage.personal != null ? { personal: leg.baggage.personal } : {}),
@@ -82,8 +84,8 @@ const imageLegToFlight = (
     to: leg.to || "",
     departure: leg.departure || "",
     arrival: leg.arrival || "",
-    departureDate: leg.departureDate || fallbackDate,
-    arrivalDate: leg.arrivalDate || leg.departureDate || fallbackDate,
+    departureDate: leg.departureDate || (preserveMissing ? "" : fallbackDate),
+    arrivalDate: leg.arrivalDate || (preserveMissing ? "" : leg.departureDate || fallbackDate),
     duration: leg.duration || "",
     stops: leg.stops || "",
     price: 0,
@@ -513,12 +515,13 @@ function Index() {
     const assignments: { direction: "out" | "back"; flight: Flight }[] = [];
     const used = new Set<"out" | "back">();
 
-    data.legs.forEach((leg, index) => {
+    const imported = groupImageFlightConnections(data.legs);
+    imported.forEach(({ leg, connections, connectionDetails }, index) => {
       let direction: "out" | "back";
       if (leg.direction === "out" || leg.direction === "back") direction = leg.direction;
-      else if (!used.has(sourceDirection)) direction = sourceDirection;
+      else if (data.source === "local" || !used.has(sourceDirection)) direction = sourceDirection;
       else direction = sourceDirection === "out" ? "back" : "out";
-      if (used.has(direction) && data.legs.length > 1) {
+      if (data.source !== "local" && used.has(direction) && leg.direction === "unknown" && imported.length > 1) {
         const other = direction === "out" ? "back" : "out";
         if (!used.has(other)) direction = other;
       }
@@ -526,7 +529,11 @@ function Index() {
       used.add(direction);
       assignments.push({
         direction,
-        flight: imageLegToFlight(leg, direction, direction === "out" ? s.checkin : s.checkout, index),
+        flight: {
+          ...imageLegToFlight(leg, direction, direction === "out" ? s.checkin : s.checkout, index, data.source === "local"),
+          connections,
+          connectionDetails,
+        },
       });
     });
 

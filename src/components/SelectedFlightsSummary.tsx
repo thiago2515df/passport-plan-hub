@@ -14,7 +14,7 @@ type SelectedFlightsSummaryProps = {
 };
 
 const datePt = (value?: string, fallback?: string) => {
-  const raw = value || fallback;
+  const raw = value ?? fallback;
   if (!raw) return "";
   const iso = raw.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? raw.slice(0, 10);
   const d = new Date(`${iso}T12:00:00`);
@@ -81,6 +81,13 @@ function SelectedFlightCard({
   const title = direction === "out" ? "Voo de ida selecionado" : "Voo de volta selecionado";
   const travelClass = (flight.travelClass || flight.fareCategory || "Econômica").toUpperCase();
 
+  const connectionAirports = flight.connections?.length
+    ? flight.connections
+    : (flight.connectionDetails ?? []).map(connection => connection.airport).filter(Boolean);
+  const routeKind = connectionAirports.length
+    ? [flight.stops && !/direto/i.test(flight.stops) ? flight.stops : "Conexão", connectionAirports.join(" / ")].join(" · ")
+    : flight.stops;
+
   return (
     <section className="selected-flight-wrapper">
       <div className="selected-flight-heading">
@@ -116,7 +123,12 @@ function SelectedFlightCard({
 
             <div className="selected-flight-duration">
               <div />
-              <span><Clock3 className="h-3.5 w-3.5" />{flight.duration || "Direto"}</span>
+              <span className="selected-flight-timing">
+                {(flight.duration || !routeKind) && (
+                  <span><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />{flight.duration || "—"}</span>
+                )}
+                {routeKind && <span className="selected-flight-route-kind">{routeKind}</span>}
+              </span>
               <div />
             </div>
 
@@ -163,14 +175,14 @@ const selectedFlightStyles = String.raw`
 .selected-flight-route{display:grid;grid-template-columns:90px minmax(100px,1fr) 90px;align-items:center;gap:9px}
 .selected-flight-point{display:flex;min-width:0;flex-direction:column;gap:1px}.selected-flight-point-right{text-align:right}
 .selected-flight-point strong{color:#111c34;font-size:18px;line-height:1.1;font-weight:800}.selected-flight-point span{color:#2c3a51;font-size:12px}.selected-flight-point b{color:#17233d;font-size:12px;font-weight:800}
-.selected-flight-duration{display:flex;min-width:0;align-items:center;justify-content:center;gap:7px}.selected-flight-duration>div{height:1px;min-width:16px;flex:1;background:#d8deea}.selected-flight-duration>span{display:inline-flex;flex:0 0 auto;align-items:center;gap:4px;white-space:nowrap;color:#75839a;font-size:10px}.selected-flight-duration svg{width:12px;height:12px}
+.selected-flight-duration{display:flex;min-width:0;align-items:center;justify-content:center;gap:7px}.selected-flight-duration>div{height:1px;min-width:16px;flex:1;background:#d8deea}.selected-flight-timing{display:flex;min-width:0;flex:0 1 auto;flex-direction:column;align-items:center;gap:3px;text-align:center;color:#75839a;font-size:10px}.selected-flight-timing>span:first-child:not(.selected-flight-route-kind){display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.selected-flight-route-kind{color:#2c3a51;overflow-wrap:anywhere}.selected-flight-duration svg{width:12px;height:12px}
 .selected-flight-info-icons{display:flex;align-items:center;gap:12px;margin-top:7px;color:#8491a8}.selected-flight-info-icons>span{display:grid;width:16px;height:16px;place-items:center;border:1px solid currentColor;border-radius:999px;font-size:9px;font-weight:800}.selected-flight-info-icons svg{width:15px;height:15px}
 .selected-flight-price{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px 15px;border-left:1px solid #dce3ee;text-align:center}.selected-flight-price>strong{color:#14213c;font-size:21px;line-height:1;font-weight:900}.selected-flight-price>span{margin-top:3px;color:#8994a8;font-size:9px}
 .selected-flight-commission{margin-top:7px;padding:5px 11px;border-radius:999px;background:#cdf8da;color:#14843e;font-size:10px;line-height:1;font-weight:800}
 .selected-flight-bags{display:flex;align-items:center;justify-content:center;gap:9px;margin-top:8px;color:#27354f}.selected-flight-bags svg{width:18px;height:18px}.selected-flight-bag-x{position:absolute;top:-5px;right:-6px;width:14px!important;height:14px!important;color:#ef4444;stroke-width:3}
 .selected-flight-remove{position:absolute;right:6px;bottom:6px;display:grid;width:27px;height:27px;place-items:center;border:0;border-radius:7px;background:transparent;color:#8b98ad;cursor:pointer}.selected-flight-remove:hover{background:#fff0f0;color:#dc2626}.selected-flight-remove svg{width:15px;height:15px}
 @media(max-width:900px){.selected-flight-card{grid-template-columns:95px minmax(0,1fr) 155px}.selected-flight-route{grid-template-columns:78px minmax(80px,1fr) 78px}.selected-flight-point strong{font-size:15px}.selected-flight-price>strong{font-size:18px}}
-@media(max-width:700px){.selected-flight-heading{align-items:flex-start}.selected-flight-actions button:last-child{display:none}.selected-flight-card{grid-template-columns:78px minmax(0,1fr)}.selected-flight-airline{padding:10px 8px}.selected-flight-airline img{width:64px;max-height:44px}.selected-flight-details{padding:10px 10px 8px}.selected-flight-route{grid-template-columns:1fr auto 1fr;gap:5px}.selected-flight-point strong{font-size:13px}.selected-flight-point span,.selected-flight-point b{font-size:10px}.selected-flight-duration>div{display:none}.selected-flight-price{grid-column:1/-1;flex-direction:row;justify-content:flex-start;gap:8px;padding:8px 12px;border-top:1px solid #dce3ee;border-left:0}.selected-flight-price>span{margin:0}.selected-flight-commission{margin:0 0 0 auto}.selected-flight-bags{margin:0 34px 0 2px}.selected-flight-remove{right:7px;bottom:8px}}
+@media(max-width:700px){.selected-flight-heading{align-items:flex-start}.selected-flight-actions button:last-child{display:none}.selected-flight-card{grid-template-columns:78px minmax(0,1fr)}.selected-flight-airline{padding:10px 8px}.selected-flight-airline img{width:64px;max-height:44px}.selected-flight-details{padding:10px 10px 8px}.selected-flight-route{grid-template-columns:minmax(0,1fr) minmax(35px,1fr) minmax(0,1fr);gap:5px}.selected-flight-point strong{font-size:13px}.selected-flight-point span,.selected-flight-point b{font-size:10px}.selected-flight-duration>div{display:none}.selected-flight-price{grid-column:1/-1;flex-direction:row;justify-content:flex-start;gap:8px;padding:8px 12px;border-top:1px solid #dce3ee;border-left:0}.selected-flight-price>span{margin:0}.selected-flight-commission{margin:0 0 0 auto}.selected-flight-bags{margin:0 34px 0 2px}.selected-flight-remove{right:7px;bottom:8px}}
 `;
 
 export function SelectedFlightsSummary({

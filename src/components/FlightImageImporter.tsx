@@ -41,10 +41,13 @@ export function FlightImageImporter({
       const imageDataUrl = await readAsDataUrl(file);
       const result = await analyze({ data: { imageDataUrl, directionHint: direction } });
       onImported(result);
-      const legs = result.legs.length;
-      setMessage(`✓ IA identificou ${legs === 1 ? "1 trecho" : `${legs} trechos`}${result.totalPrice != null ? " e o valor total" : ""}. Confira os dados abaixo.`);
+      const missing = result.legs.some(leg => !leg.flightNumber || !leg.departureDate || !leg.departure || !leg.arrival) || result.totalPrice == null;
+      setMessage(missing ? "✓ Leitura local concluída. Confira os dados e complete os campos ausentes." : "✓ Leitura local concluída. Confira os dados antes de salvar.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível analisar a imagem.");
+      const message = error instanceof Error ? error.message : "Não foi possível analisar a imagem.";
+      setMessage(/Unauthorized: (?:Invalid token|No Supabase session token)/i.test(message)
+        ? "A sessão do sistema não foi aceita. Saia, entre novamente e reenvie o print."
+        : message);
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -70,7 +73,7 @@ export function FlightImageImporter({
         className="min-h-9 gap-2 rounded-xl border-primary/30 text-primary hover:bg-primary/5"
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-        {busy ? "Lendo com IA..." : "Adicionar por imagem"}
+        {busy ? "Lendo imagem..." : "Adicionar por imagem"}
         {!busy && <Sparkles className="h-3.5 w-3.5" />}
       </Button>
 

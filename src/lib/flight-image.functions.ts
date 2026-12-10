@@ -13,6 +13,7 @@ const legSchema = z.object({
   departure: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
   arrival: z.string().regex(/^\d{2}:\d{2}$/).nullable(),
   duration: z.string().max(30),
+  journeyDuration: z.string().max(30).optional(),
   stops: z.string().max(80),
   travelClass: z.string().max(50),
   fareCategory: z.string().max(80),
@@ -24,6 +25,7 @@ const legSchema = z.object({
 });
 
 const extractedSchema = z.object({
+  source: z.literal("local").optional(),
   legs: z.array(legSchema).min(1).max(4),
   totalPrice: z.number().nonnegative().nullable(),
   perPersonPrice: z.number().nonnegative().nullable(),
@@ -123,15 +125,14 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
     const { assertSearchPermission } = await import("./access.server");
     await assertSearchPermission(context.supabase, context.userId, "search_flights");
 
-    const { extractFlightFromImage } = await import("./ai/flight-image-ai.server.ts");
-    const raw = await extractFlightFromImage({
-      imageDataUrl: normalizeDataUrl(data.imageDataUrl),
-      directionHint: data.directionHint,
-    });
+    const imageDataUrl = normalizeDataUrl(data.imageDataUrl);
+    const { extractFlightFromImageLocally } = await import("./ai/flight-image-local.server");
+    const raw = await extractFlightFromImageLocally(imageDataUrl);
 
-    if (!raw.legs.length) throw new Error("A IA não retornou dados do voo.");
+    if (!raw.legs.length) throw new Error("O leitor local não encontrou dados do voo.");
 
     const result = extractedSchema.parse({
+      source: "local",
       legs: raw.legs.slice(0, 4).map((leg) => {
         const flightNumber = normalizeFlightNumber(toText(leg.flightNumber, 30));
         const airlineRaw = toText(leg.airline, 80);
@@ -148,6 +149,7 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
         departure: toTime(leg.departure),
         arrival: toTime(leg.arrival),
         duration: toText(leg.duration, 30),
+        journeyDuration: "journeyDuration" in leg ? toText(leg.journeyDuration, 30) || undefined : undefined,
         stops: toText(leg.stops, 80),
         travelClass: toText(leg.travelClass, 50),
         fareCategory: toText(leg.fareCategory, 80),
@@ -165,7 +167,7 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
       notes: toNotes(raw.notes),
     });
 
-    if (!result.legs.some(leg => leg.from || leg.to || leg.flightNumber || leg.airline)) {
+    if (!result.legs.some(leg => leg.from || leg.to || leg.flightNumber || leg.airline || leg.departure || leg.arrival)) {
       throw new Error("Não consegui identificar um voo nessa imagem.");
     }
     return result;
@@ -225,63 +227,6 @@ export const analyzeFlightText = createServerFn({ method: "POST" })
     return result;
   });
 
-
-export const analyzeFlightImageWithClaudia = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({
-    imageDataUrl: z.string().min(100),
-    directionHint: z.enum(["out", "back", "auto"]).default("auto"),
-  }).parse(input))
-  .handler(async ({ data, context }): Promise<FlightImageExtraction> => {
-    const { assertSearchPermission } = await import("./access.server");
-    await assertSearchPermission(context.supabase, context.userId, "search_flights");
-
-    const { claudiaExtractFlightFromImage } = await import("./ai/claudia-flight.server.ts");
-    const raw = await claudiaExtractFlightFromImage({
-      imageDataUrl: normalizeDataUrl(data.imageDataUrl),
-      directionHint: data.directionHint,
-    });
-
-    if (!raw.legs.length) throw new Error("A Claudia não retornou dados do voo.");
-
-    const result = extractedSchema.parse({
-      legs: raw.legs.slice(0, 4).map((leg) => {
-        const flightNumber = normalizeFlightNumber(toText(leg.flightNumber, 30));
-        const airlineRaw = toText(leg.airline, 80);
-        const airline = normalizeAirline(airlineRaw, flightNumber);
-        return {
-          direction: leg.direction === "out" || leg.direction === "back" ? leg.direction : "unknown",
-          airline,
-          flightNumber,
-          from: toText(leg.from, 8),
-          to: toText(leg.to, 8),
-          departureDate: toDate(leg.departureDate),
-          arrivalDate: toDate(leg.arrivalDate),
-          departure: toTime(leg.departure),
-          arrival: toTime(leg.arrival),
-          duration: toText(leg.duration, 30),
-          stops: toText(leg.stops, 80),
-          travelClass: toText(leg.travelClass, 50),
-          fareCategory: toText(leg.fareCategory, 80),
-          baggage: {
-            personal: toBool(leg.baggage?.personal),
-            carryOn: toBool(leg.baggage?.carryOn),
-            checked: toBool(leg.baggage?.checked),
-          },
-        };
-      }),
-      totalPrice: toPrice(raw.totalPrice),
-      perPersonPrice: toPrice(raw.perPersonPrice),
-      currency: toText(raw.currency, 8) || "BRL",
-      confidence: toConfidence(raw.confidence),
-      notes: toNotes(raw.notes),
-    });
-
-    if (!result.legs.some(leg => leg.from || leg.to || leg.flightNumber || leg.airline)) {
-      throw new Error("A Claudia não conseguiu identificar um voo nessa imagem.");
-    }
-    return result;
-  });
 
 export const analyzeFlightTextWithClaudia = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
