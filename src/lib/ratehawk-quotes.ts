@@ -1,7 +1,7 @@
-export type RateHawkProperty = { hid: number; name: string; address?: string };
+export type RateHawkProperty = { hid: number; name: string; address?: string; photos?: string[] };
 export type RateHawkQuote = {
   id: string; hid: number; name: string; address: string; room: string;
-  amount: number; currency: string; meals: string;
+  photos: string[]; amount: number; currency: string; meals: string;
   cancellationKnown: boolean; freeCancellationBefore?: string;
   taxes: { amount: string; currency: string; included: boolean | null }[];
 };
@@ -11,6 +11,19 @@ const array = (x: unknown): unknown[] => Array.isArray(x) ? x : [];
 const str = (x: unknown) => typeof x === "string" ? x : "";
 const currency = (x: unknown) => typeof x === "string" && /^[A-Z]{3}$/.test(x) ? x : "";
 export const cityKey = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export function rateHawkPhotos(input: unknown): string[] {
+  return [...new Set(array(input).flatMap(raw => {
+    if (typeof raw !== "string") return [];
+    try {
+      const url = new URL(raw.replaceAll("{size}", "640x400"));
+      if (url.protocol !== "https:" || !["cdn.ratehawk.net", "cdn.worldota.net"].includes(url.host)
+        || url.username || url.password || url.search || url.hash
+        || !/^\/t\/[a-z0-9]+\/content\/[a-z0-9/_-]+\.(jpeg|jpg|png|webp)$/i.test(url.pathname)) return [];
+      return [url.href];
+    } catch { return []; }
+  }))].slice(0, 12);
+}
 
 export function mapRateHawkQuotes(input: unknown, properties: RateHawkProperty[], requestedCurrency: string): RateHawkQuote[] {
   const known = new Map(properties.map(p => [p["hid"], p]));
@@ -30,7 +43,7 @@ export function mapRateHawkQuotes(input: unknown, properties: RateHawkProperty[]
       quotes.push({
         id: `${prop["hid"]}-${i}`, hid: prop["hid"], name: prop.name, address: prop.address ?? "",
         room: str(rate["room_name"]) || str(record(rate["room_data_trans"])["main_room_type"]),
-        amount: Number(payment["show_amount"]), currency: requestedCurrency,
+        photos: rateHawkPhotos(prop.photos), amount: Number(payment["show_amount"]), currency: requestedCurrency,
         meals: str(record(rate["meal_data"])["value"]) || str(rate["meal"]),
         cancellationKnown: Boolean(free),
         ...(free ? { freeCancellationBefore: free } : {}),

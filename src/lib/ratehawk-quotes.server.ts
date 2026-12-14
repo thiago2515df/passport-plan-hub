@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cityKey, mapRateHawkQuotes, rateHawkSample, type RateHawkProperty } from "./ratehawk-quotes";
+import { cityKey, mapRateHawkQuotes, rateHawkSample, rateHawkPhotos, type RateHawkProperty } from "./ratehawk-quotes";
 
 type Input = { destination: string; checkin: string; checkout: string; rooms: { adults: number; childAges: number[] }[] };
 const hosts = { sandbox: "https://api-sandbox.ratehawk.com", live: "https://api.ratehawk.com" } as const;
@@ -33,7 +33,7 @@ function catalogFor(destination: string): RateHawkProperty[] {
     if (!p || typeof p !== "object" || !("hid" in p) || !("name" in p)) return [];
     if (typeof p.hid !== "number" || !Number.isSafeInteger(p.hid) || p.hid < 1 || typeof p.name !== "string" || !p.name.trim()) return [];
     const address = "address" in p && typeof p.address === "string" ? p.address.slice(0, 300) : "";
-    return [{ hid: p.hid, name: p.name.trim().slice(0, 120), address }];
+    return [{ hid: p.hid, name: p.name.trim().slice(0, 120), address, photos: rateHawkPhotos("photos" in p ? p.photos : undefined) }];
   });
   return [...new Map(list.map(p => [p.hid, p])).values()].slice(0, 100);
 }
@@ -47,7 +47,11 @@ export async function rateHawkSearch(input: Input) {
   const id = (sandbox ? process.env["RATEHAWK_SANDBOX_KEY_ID"] : process.env["RATEHAWK_LIVE_KEY_ID"])?.trim();
   const key = (sandbox ? process.env["RATEHAWK_SANDBOX_API_KEY"] : process.env["RATEHAWK_LIVE_API_KEY"])?.trim();
   if (!id || !/^\d+$/.test(id) || !key || /[\r\n\x00]/.test(key)) throw new Error("RateHawk ainda não configurada no servidor.");
-  const properties = sandbox ? [rateHawkSample] : catalogFor(input.destination);
+  let samplePhotos: string[] = [];
+  if (sandbox) {
+    try { samplePhotos = rateHawkPhotos(JSON.parse(process.env["RATEHAWK_SANDBOX_PHOTOS"] || "[]")); } catch { /* photos remain optional */ }
+  }
+  const properties = sandbox ? [{ ...rateHawkSample, photos: samplePhotos }] : catalogFor(input.destination);
   if (!properties.length) throw new Error("Ainda não há hotéis RateHawk verificados para este destino.");
   const currency = sandbox ? "USD" : "BRL";
   const { code, json } = await fetchQuote(hosts[mode], id, key, {

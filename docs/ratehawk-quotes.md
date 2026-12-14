@@ -25,3 +25,10 @@ As propostas existentes, Airbnb e PassHub foram preservados. Nenhum endpoint de 
 - Não publicar a partir de uma revisão que faça o leitor local de passagens voltar à API antiga.
   Conferir a versão implantada e integrar esta alteração ao fluxo vigente antes de publicar.
 
+
+## Fotos
+
+Sincronize as fotos do hotel de teste uma vez, fora da busca, com
+`python3 scripts/sync_ratehawk_sandbox_photos.py <sandbox.env> <photos.env>`.
+Carregue o arquivo de saída como env_file do serviço app. Só URLs do CDN RateHawk são exibidas.
+Em produção guarde as fotos no campo `photos` de cada hotel do catálogo sincronizado.

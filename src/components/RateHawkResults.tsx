@@ -2,9 +2,10 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import type { RateHawkQuote } from "@/lib/ratehawk-quotes";
 
-export function RateHawkResults({ result, loading, onSearch, onSelect, selected, renderPreview }: {
+export function RateHawkResults({ result, loading, onSearch, onSelect, selected, renderPreview, destination }: {
   result?: { sandbox: boolean; quotes: RateHawkQuote[]; error?: string };
   loading: boolean;
+  destination?: string;
   onSearch: () => void;
   onSelect: (quote: RateHawkQuote) => void;
   selected: string[];
@@ -19,7 +20,8 @@ export function RateHawkResults({ result, loading, onSearch, onSelect, selected,
     </div>
     {loading && <p role="status" className="text-sm">Consultando a RateHawk…</p>}
     {result?.error && <p role="alert" className="rounded-lg border p-3 text-sm">{result.error}</p>}
-    {result?.sandbox && !result.error && <p className="rounded-lg border border-amber-400 p-3 text-sm">Modo teste: a busca usa o Conrad Los Angeles, não o destino da proposta. Valores fictícios em USD, apenas para prévia interna.</p>}
+    {result?.sandbox && !result.error && <p className="rounded-lg border border-amber-400 p-3 text-sm">Sandbox · não consulta {destination || "o destino da proposta"}. Estas tarifas em USD são do Conrad Los Angeles de demonstração e não podem ser vendidas.</p>}
+    {result?.sandbox && result.quotes[0] && <HotelPhotos quote={result.quotes[0]} />}
     {activePreview && <aside className="rounded-xl border border-primary p-4" aria-label="Prévia interna da hospedagem">
       <strong>Prévia da hospedagem · não enviada</strong>
       <p>{activePreview.name}</p><p className="text-sm">{activePreview.room || "Quarto não especificado"} · {activePreview.currency} {activePreview.amount.toFixed(2)}</p>
@@ -29,6 +31,7 @@ export function RateHawkResults({ result, loading, onSearch, onSelect, selected,
     {result && !result.error && !result.quotes.length && <p className="text-sm">Nenhuma tarifa retornada para estas datas e hóspedes.</p>}
     {result?.quotes.map(q => <article key={q.id} className="space-y-1 rounded-xl border bg-card p-4">
       <h2 className="font-semibold">{q.name}</h2>
+      {!result.sandbox && <HotelPhotos quote={q} />}
       {q.address && <p className="text-sm text-muted-foreground">{q.address}</p>}
       <p className="text-sm">{q.room || "Quarto não especificado"}</p>
       <p className="font-semibold">{new Intl.NumberFormat("pt-BR", { style: "currency", currency: q.currency }).format(q.amount)} <span className="text-sm font-normal">pela estadia</span></p>
@@ -43,3 +46,10 @@ export function RateHawkResults({ result, loading, onSearch, onSelect, selected,
   </section>;
 }
 
+
+function HotelPhotos({ quote }: { quote: RateHawkQuote }) {
+  return quote.photos.length ? <div className="grid grid-cols-3 gap-2" aria-label={"Fotos do hotel " + quote.name}>
+    {quote.photos.slice(0, 3).map((url, index) => <img key={url} src={url} loading="lazy" decoding="async"
+      alt={quote.name + " · foto " + (index + 1)} className="aspect-[8/5] w-full rounded-lg object-cover" />)}
+  </div> : <p className="text-xs text-muted-foreground">O catálogo ainda não tem fotos deste hotel.</p>;
+}
