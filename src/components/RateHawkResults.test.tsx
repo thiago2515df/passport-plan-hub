@@ -11,11 +11,11 @@ const sample = { data: { hotels: [{ hid: 10004834, rates: [rate(payment("USD", "
 
 describe("RateHawk", () => {
   it("shows only correctly matched CDN photos in sandbox results", () => {
-    const photos = ["https://cdn.ratehawk.net/t/{size}/content/ab/photo.jpeg", "https://example.org/not-our-hotel.jpg"];
+    const photos = ["https://cdn.ratehawk.net/t/{size}/content/ab/photo.jpeg", "https://cdn.worldota.net/t/{size}/extranet/ab/second.jpeg", "https://example.org/not-our-hotel.jpg"];
     const quotes = mapRateHawkQuotes(sample, [{ ...rateHawkSample, photos }], "USD");
-    expect(quotes[0]?.photos).toEqual(["https://cdn.ratehawk.net/t/640x400/content/ab/photo.jpeg"]);
+    expect(quotes[0]?.photos).toEqual(["https://cdn.ratehawk.net/t/640x400/content/ab/photo.jpeg", "https://cdn.worldota.net/t/640x400/extranet/ab/second.jpeg"]);
     render(<RateHawkResults destination="Rio de Janeiro" result={{ sandbox: true, quotes }} loading={false} onSearch={vi.fn()} onSelect={vi.fn()} selected={[]} />);
-    expect(screen.getByRole("img", { name: /Conrad Los Angeles/ })).toBeVisible();
+    expect(screen.getAllByRole("img", { name: /Conrad Los Angeles/ })).toHaveLength(2);
     expect(screen.getByText(/não consulta Rio de Janeiro/)).toBeVisible();
   });
   it("keeps the stay total, external tax and currency without including other hotels", () => {
