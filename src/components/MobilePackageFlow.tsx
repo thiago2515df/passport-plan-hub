@@ -17,7 +17,7 @@ import { packageFlowSteps, type PackageStep } from "@/lib/package-flow";
 import { HotelPhoto } from "@/components/HotelGallery";
 import "@/package-flow.css";
 
-type Source = "hotel" | "airbnb" | "booking";
+type Source = "hotel" | "airbnb" | "booking" | "ratehawk";
 
 export function MobilePackageHeader({
   step,
@@ -157,7 +157,7 @@ export function MobileHotelTools({
           [
             ["hotel", "Hotéis"],
             ["airbnb", "Airbnb"],
-            ["booking", "Booking.com"],
+            ["ratehawk", "RateHawk"],
           ] as const
         ).map(([id, label]) => (
           <button key={id} type="button" aria-pressed={source === id} onClick={() => onSource(id)}>

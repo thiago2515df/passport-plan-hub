@@ -53,7 +53,7 @@ const payloadForPublicView = (payload: string) => {
   const hotels = proposal.hotels.map(hotel => {
     const marker = splitExtraMarker(hotel.room);
     const extras = marker.names.length ? marker.names.map(name => ({ name, cost: 0 })) : (hotel.extras ?? []);
-    if (hotel.provider === "booking") {
+    if (hotel.provider === "booking" || hotel.provider === "ratehawk") {
       const { sourceUrl: _sourceUrl, providerListingId: _providerListingId, ...publicHotel } = hotel;
       return { ...publicHotel, room: marker.room, extras };
     }
@@ -168,6 +168,14 @@ export const saveProposal = createServerFn({ method: "POST" })
           !Number.isFinite(proposal.hotels[0]?.total) ||
           Math.abs(proposal.hotels[0]!.total - multiHotelStayCost(proposal.s.multiHotelStays)) > 0.02) {
         throw new Error("O total das hospedagens não confere com o pacote Multi-hotel. Revise as estadias.");
+      }
+    }
+    const rateHawkHotels = [...proposal.hotels, ...(proposal.s.multiHotelStays ?? []).flatMap(stay => stay.hotel ? [stay.hotel] : [])]
+      .filter(hotel => hotel.provider === "ratehawk");
+    if (rateHawkHotels.length) {
+      const { rateHawkLiveEnabled } = await import("./ratehawk-quotes.server");
+      if (!rateHawkLiveEnabled() || rateHawkHotels.some(hotel => !hotel.priceConfirmed || !Number.isFinite(hotel.total) || hotel.total <= 0)) {
+        throw new Error("RateHawk: só uma tarifa real conferida com o fornecedor pode entrar numa proposta.");
       }
     }
     const cost = z.number().finite().nonnegative();

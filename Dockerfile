@@ -20,7 +20,7 @@ RUN bun run build
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-pil tesseract-ocr tesseract-ocr-eng \
+    && apt-get install -y --no-install-recommends python3 python3-pil tesseract-ocr tesseract-ocr-eng curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production
