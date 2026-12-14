@@ -25,7 +25,7 @@ def photos_for(payload):
             continue
         url = urlsplit(raw.replace("{size}", "640x400"))
         if (url.scheme == "https" and url.netloc in HOSTS and not url.query and not url.fragment
-            and re.fullmatch(r"/t/[a-z0-9]+/content/[a-z0-9/_-]+\.(jpeg|jpg|png|webp)", url.path, re.I)
+            and re.fullmatch(r"/t/[a-z0-9]+/(?:content|extranet)/[a-z0-9/_-]+\.(jpeg|jpg|png|webp)", url.path, re.I)
             and url.geturl() not in photos):
             photos.append(url.geturl())
     return photos[:12]

@@ -19,7 +19,7 @@ export function rateHawkPhotos(input: unknown): string[] {
       const url = new URL(raw.replaceAll("{size}", "640x400"));
       if (url.protocol !== "https:" || !["cdn.ratehawk.net", "cdn.worldota.net"].includes(url.host)
         || url.username || url.password || url.search || url.hash
-        || !/^\/t\/[a-z0-9]+\/content\/[a-z0-9/_-]+\.(jpeg|jpg|png|webp)$/i.test(url.pathname)) return [];
+        || !/^\/t\/[a-z0-9]+\/(?:content|extranet)\/[a-z0-9/_-]+\.(jpeg|jpg|png|webp)$/i.test(url.pathname)) return [];
       return [url.href];
     } catch { return []; }
   }))].slice(0, 12);
