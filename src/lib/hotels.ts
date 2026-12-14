@@ -22,7 +22,7 @@ export type Hotel = {
   id: string; // offerId da PassHub ou id normalizado do fornecedor
   hotelId?: number;
   /** Origem da hospedagem, preservada ao gerar e reabrir propostas. */
-  provider?: "hotel" | "airbnb" | "booking" | "trivago";
+  provider?: "hotel" | "airbnb" | "booking" | "trivago" | "ratehawk";
   providerListingId?: string;
   /** Cached PDP details: avoids paid public API calls when clients view a proposal. */
   publicDetails?: AirbnbPropertyDetails;

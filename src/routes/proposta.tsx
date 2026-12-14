@@ -42,9 +42,9 @@ function Proposta() {
   return <ProposalView p={p} />;
 }
 
-export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof decodeProposal>; code?: string; acceptance?: { hotelIndex: number; acceptedAt: string; total: number } | null | undefined }) {
+export function ProposalView({ p, code, acceptance, demo = false }: { demo?: boolean; p: ReturnType<typeof decodeProposal>; code?: string; acceptance?: { hotelIndex: number; acceptedAt: string; total: number } | null | undefined }) {
   const contact = useServerFn(getAgencyContact);
-  const agency = useQuery({ queryKey: ["agency-contact"], queryFn: async () => {
+  const agency = useQuery({ queryKey: ["agency-contact"], enabled: !demo, queryFn: async () => {
     try {
       return await contact();
     } catch {
@@ -95,7 +95,7 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
   const chosenIndex = acceptance?.hotelIndex ?? (isMultiHotel ? 0 : chosen);
   const pick = chosenIndex != null ? hotels[chosenIndex] : null;
   const handleConfirmPackage = async () => {
-    if (!pick || chosenIndex === null || confirming || isConfirmed) return;
+    if (demo || !pick || chosenIndex === null || confirming || isConfirmed) return;
     if (!code) { setConfirmError("Solicite à agência o link atualizado para confirmar este pacote."); return; }
     setConfirming(true); setConfirmError("");
     try { await acceptPackage({ data: { code, hotelIndex: chosenIndex, total: pick.total } }); setConfirmed(true); }
@@ -108,22 +108,23 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
 
   return (
     <div className={`proposta min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-background pb-40 text-foreground sm:pb-28 ${blackFriday ? "black-friday-proposal" : ""}`}>
+      {demo && <p role="status" className="bg-amber-100 p-3 text-center font-semibold text-amber-950">Demonstração interna · preços fictícios · sem envio ao cliente</p>}
       <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2 sm:gap-4 sm:px-4 sm:py-3">
           <AgencyLogo logoUrl={agency.data?.logo_url} className="h-11 w-11 sm:h-14 sm:w-14" />
           {blackFriday && <span className="text-center text-xs font-black uppercase tracking-widest text-primary sm:text-base">Black Friday</span>}
-          <a href={wa} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-primary px-3 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground sm:gap-2 sm:px-4 sm:text-sm">
+          <a hidden={demo} href={demo ? undefined : wa} target="_blank" rel="noreferrer" className="flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-primary px-3 py-2 text-xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground sm:gap-2 sm:px-4 sm:text-sm">
             <MessageCircle className="h-4 w-4" /> Fale conosco
           </a>
         </div>
       </header>
 
       <section className="relative overflow-hidden bg-navy">
-        {!aiFailed ? (
+        {!demo && (!aiFailed ? (
           <img src={aiHero} alt="" onError={() => setAiFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
         ) : (
           hero && <img src={hero} alt="" className="absolute inset-0 h-full w-full object-cover" />
-        )}
+        ))}
         <div className="absolute inset-0 bg-gradient-to-r from-navy/90 via-navy/60 to-navy/10" />
         <div className="relative mx-auto max-w-6xl px-4 pb-8 pt-6 text-card sm:px-5 sm:pb-16 sm:pt-10 md:pb-24 md:pt-16">
           {blackFriday && <div className="mb-4"><p className="text-xs font-bold uppercase tracking-[.25em] text-yellow-300">Excursão Brasília · Ofertas especiais</p><p className="mt-2 text-4xl font-black leading-none text-white sm:text-6xl">BLACK <span className="text-yellow-400">FRIDAY</span></p></div>}
@@ -232,13 +233,13 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
             {tab === 1 ? <Plane className="mx-auto h-10 w-10 text-primary" /> : <PlusCircle className="mx-auto h-10 w-10 text-primary" />}
             <h2 className="mt-3 text-xl font-bold">{TABS[tab]}</h2>
             {tab === 2 && pick?.extras?.length ? <ul className="mt-4 space-y-2 text-sm">{pick.extras.map((item, i) => <li key={i} className="flex items-center justify-center gap-2"><Check className="h-4 w-4 text-primary" />{item.name}</li>)}</ul> : <p className="mt-1 text-sm text-muted-foreground">{tab === 1 ? "Sem transporte incluído nesta proposta." : pick ? "Este pacote não possui serviços adicionais." : "Selecione um pacote para ver os serviços adicionais incluídos."}</p>}
-            <a href={wa} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"><MessageCircle className="h-4 w-4" />Fale conosco</a>
+            <a hidden={demo} href={demo ? undefined : wa} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"><MessageCircle className="h-4 w-4" />Fale conosco</a>
           </div>
         )}
         <p className="mt-8 text-center text-[11px] text-muted-foreground sm:mt-10 sm:text-xs">Valores sujeitos à disponibilidade no momento da confirmação.</p>
       </div>
 
-      {pick && (
+      {pick && !demo && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/98 shadow-2xl backdrop-blur">
           <div className="mx-auto flex max-w-6xl flex-col gap-2 px-3 py-2 pb-[max(.5rem,env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4 sm:py-3">
             <div className="min-w-0">{!isMultiHotel && <CustomerPackagePrice pixOnly={p.s.interestFreeInstallments === 0} total={acceptance?.total ?? pick.total} travelers={travelers} compact subtitle={pick.name} />}{isMultiHotel && <p className="text-xs font-semibold text-navy sm:text-sm">Roteiro Multi-hotel completo</p>}{confirmError && <p role="alert" className="text-[11px] text-destructive sm:text-xs">{confirmError}</p>}</div>
@@ -246,7 +247,7 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
               <Button disabled={confirming || isConfirmed} onClick={handleConfirmPackage} className="flex min-w-0 items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2.5 text-xs font-semibold text-primary-foreground sm:shrink-0 sm:gap-2 sm:px-4 sm:py-3 sm:text-sm">
                 <Check className="h-4 w-4" /> {confirming ? "Confirmando…" : isConfirmed ? "Pacote confirmado!" : "Confirmar pacote"}
               </Button>
-              <a href={wa} target="_blank" rel="noreferrer" aria-label="Falar no WhatsApp" className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-primary text-primary hover:bg-primary/10 sm:h-auto sm:w-auto sm:shrink-0 sm:gap-2 sm:px-4 sm:py-3 sm:text-sm sm:font-semibold">
+              <a hidden={demo} href={demo ? undefined : wa} target="_blank" rel="noreferrer" aria-label="Falar no WhatsApp" className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-primary text-primary hover:bg-primary/10 sm:h-auto sm:w-auto sm:shrink-0 sm:gap-2 sm:px-4 sm:py-3 sm:text-sm sm:font-semibold">
                 <MessageCircle className="h-4 w-4" /><span className="hidden sm:inline">WhatsApp</span>
               </a>
             </div>
