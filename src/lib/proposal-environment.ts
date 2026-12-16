@@ -27,6 +27,12 @@ export function rejectLiveStagingBackend(raw?: string) {
 }
 
 export function proposalPublicOrigin() {
+  if (import.meta.env.VITE_PROPOSAL_BUNNY_NATIVE === "1") {
+    const nativeOrigin = typeof window !== "undefined" ? window.location.origin :
+      typeof process !== "undefined" ? process.env["PROPOSTAS_UI_ORIGIN"] : undefined;
+    const isolated = nativeOrigin ?? import.meta.env.VITE_PROPOSAL_STAGING_ORIGIN;
+    return isolated ? requireStagingOrigin(isolated) : "";
+  }
   return proposalStaging
     ? requireStagingOrigin(import.meta.env.VITE_PROPOSAL_STAGING_ORIGIN)
     : "https://propostabsb.excursaobrasilia.com.br";

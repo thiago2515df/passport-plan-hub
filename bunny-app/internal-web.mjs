@@ -12,7 +12,8 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
 ]);
-export function createInternalServer(service, { originalUi = false } = {}) {
+export function createInternalServer(service, { originalUi = false, requestOrigin = origin } = {}) {
+  const hostname = new URL(requestOrigin).host;
   return createServer({ maxHeaderSize: 8192, requestTimeout: 30000 }, async (req, res) => {
     const finish = (status, data, mime = 'application/json') => {
       res.writeHead(status, { 'Content-Type': mime }); res.end(data);
@@ -22,9 +23,9 @@ export function createInternalServer(service, { originalUi = false } = {}) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    if (req.headers.host !== '127.0.0.1:' + port || !req.url?.startsWith('/')) return finish(403, '{}');
+    if (req.headers.host !== hostname || !req.url?.startsWith('/')) return finish(403, '{}');
     try {
-      const path = new URL(origin + req.url).pathname;
+      const path = new URL(requestOrigin + req.url).pathname;
       if (originalUi && req.method === 'GET' && useOriginalUiPath(path)) {
         const nonce = randomBytes(18).toString('base64url');
         const page = await forwardOriginalUi(req.url, req.method, nonce);
@@ -59,19 +60,19 @@ export function createInternalServer(service, { originalUi = false } = {}) {
       if (!['GET','HEAD'].includes(req.method)) init.body = Buffer.concat(chunks);
       let response;
       if (originalRpc) {
-        if (!["GET","POST"].includes(req.method) || (req.method === "POST" && headers.get("origin") !== origin)) return finish(403, '{}');
-        const allowed = await service.handle(new Request(origin + '/api/equipe/eu', {headers}));
+        if (!["GET","POST"].includes(req.method) || (req.method === "POST" && headers.get("origin") !== requestOrigin)) return finish(403, '{}');
+        const allowed = await service.handle(new Request(requestOrigin + '/api/equipe/eu', {headers}));
         if (!allowed.ok) return finish(401, '{}');
         const rpcHeader = req.headers['x-tsr-serverfn'];
         if (typeof rpcHeader === 'string') headers.set('x-tsr-serverfn', rpcHeader);
         const fetchSite = req.headers['sec-fetch-site'];
         if (fetchSite === 'same-origin') headers.set('Sec-Fetch-Site', fetchSite);
-        response = await forwardOriginalRpc(req.url, req.method, headers, init.body);
+        response = await forwardOriginalRpc(req.url, req.method, headers, init.body, hostname);
         if (response.status >= 300 && response.status < 400) return finish(502, '{}');
         for (const key of ['x-tss-serialized','x-tss-framed','x-tss-raw']) {
           if (response.headers.has(key)) res.setHeader(key, response.headers.get(key));
         }
-      } else response = await service.handle(new Request(origin + req.url, init));
+      } else response = await service.handle(new Request(requestOrigin + req.url, init));
       const cookies = response.headers.getSetCookie();
       if (cookies.length) res.setHeader('Set-Cookie', cookies);
       return finish(response.status, Buffer.from(await response.arrayBuffer()), response.headers.get('content-type') || 'application/json');

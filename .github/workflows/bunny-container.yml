@@ -1,0 +1,37 @@
+name: Build isolated Bunny image
+on:
+  push:
+    branches: [gabriela/bunny-propostas-staging]
+    paths:
+      - '.github/workflows/bunny-container.yml'
+      - 'Dockerfile.bunny'
+      - 'bun.lock'
+      - 'bunny-app/**'
+      - 'src/**'
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGE: ghcr.io/thiago2515df/passport-plan-hub-bunny-isolado
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build from isolated source and locked dependencies
+        run: docker build --platform linux/amd64 --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" -f Dockerfile.bunny -t "$IMAGE:$GITHUB_SHA" .
+      - name: Require valid credentials before startup
+        run: |
+          if docker run --rm "$IMAGE:$GITHUB_SHA"; then
+            echo 'The image started without the new database configuration'
+            exit 1
+          fi
+      - name: Publish to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
