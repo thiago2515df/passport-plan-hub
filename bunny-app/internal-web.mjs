@@ -26,7 +26,14 @@ export function createInternalServer(service, { originalUi = false } = {}) {
     try {
       const path = new URL(origin + req.url).pathname;
       if (originalUi && req.method === 'GET' && useOriginalUiPath(path)) {
-        const page = await forwardOriginalUi(req.url, req.method);
+        const nonce = randomBytes(18).toString('base64url');
+        const page = await forwardOriginalUi(req.url, req.method, nonce);
+        if (page.headers.get('content-type')?.includes('text/html')) {
+          res.setHeader('Content-Security-Policy',
+            "default-src 'self'; script-src 'self' 'nonce-" + nonce + "'; " +
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; " +
+            "img-src 'self' https: data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
+        }
         if (page.status >= 300 && page.status < 400) return finish(503, '{"erro":"A rota precisa de configuração."}');
         return finish(page.status, Buffer.from(await page.arrayBuffer()), page.headers.get('content-type') || 'application/octet-stream');
       }

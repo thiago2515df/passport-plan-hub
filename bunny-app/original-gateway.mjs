@@ -7,12 +7,12 @@ export function useOriginalUiPath(pathname) {
     /^\/p\/[a-z0-9]{6,64}$/.test(pathname) ||
     /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname);
 }
-export async function forwardOriginalUi(rawPath, method) {
+export async function forwardOriginalUi(rawPath, method, nonce) {
   if (method !== 'GET' && method !== 'HEAD') return new Response(null,{status:405});
   const target = new URL(source + rawPath);
   if (target.origin !== source || !useOriginalUiPath(target.pathname)) return new Response(null,{status:404});
   // Do not pass session cookies, origins, forwarding headers or redirects to the renderer.
-  return fetch(target, { method, redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'Accept-Encoding': 'identity' } });
+  return fetch(target, { method, redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'Accept-Encoding': 'identity', ...(nonce ? { 'X-Proposal-Csp-Nonce': nonce } : {}) } });
 }
 
 export async function forwardOriginalRpc(rawPath, method, headers, body) {
