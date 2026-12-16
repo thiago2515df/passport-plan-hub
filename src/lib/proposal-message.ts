@@ -1,4 +1,5 @@
 import type { Search } from "./hotels";
+import { proposalPublicOrigin, proposalStaging } from "./proposal-environment";
 
 const states: Record<string, string> = {
   acre: "AC", alagoas: "AL", amapa: "AP", amazonas: "AM", bahia: "BA", ceara: "CE",
@@ -15,6 +16,7 @@ const longDate = (value: Date) => {
 };
 
 export const proposalShareMessage = (s: Search, code: string) => {
+  if (proposalStaging) return `TESTE INTERNO — não enviar a clientes\n${proposalPublicOrigin()}/p/${encodeURIComponent(code)}`;
   const name = s.cliente?.trim();
   const parts = s.destino.split(",").map(part => part.trim());
   const city = (parts[0] ?? "").replace(/\s*\([A-Z]{3}\)\s*/gi, "").trim();

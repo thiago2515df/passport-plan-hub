@@ -1,9 +1,10 @@
+import { proposalStaging } from "@/lib/proposal-environment";
 import { supabase } from "@/integrations/supabase/client";
 
 const PROJECT_REF = "qsezhcorqurhtxfhcqxq";
 
 function tokenFromLocalStorage(): string | undefined {
-  if (typeof window === "undefined") return undefined;
+  if (proposalStaging || typeof window === "undefined") return undefined;
   try {
     const raw = window.localStorage.getItem(`sb-${PROJECT_REF}-auth-token`);
     if (!raw) return undefined;

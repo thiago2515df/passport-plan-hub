@@ -1,5 +1,7 @@
+import { proposalPublicOrigin } from "./proposal-environment";
+
 // Public, versioned artwork shared by modern and legacy proposal links.
-export const PROPOSAL_PREVIEW_IMAGE = "https://propostabsb.excursaobrasilia.com.br/proposal-preview-v1.jpg";
+export const PROPOSAL_PREVIEW_IMAGE = `${proposalPublicOrigin()}/proposal-preview-v1.jpg`;
 export const proposalPreviewMeta = [
   { property: "og:image", content: PROPOSAL_PREVIEW_IMAGE },
   { property: "og:image:type", content: "image/jpeg" },
