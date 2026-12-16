@@ -1,0 +1,8 @@
+.pilot-banner{background:#152864;color:white;text-align:center;padding:.6rem;font:700 13px system-ui}
+.pilot-form{max-width:32rem;margin:3rem auto;padding:1.5rem;background:white;border-radius:1rem}
+.pilot-form h1{font-size:1.5rem;font-weight:700}
+.pilot-form label,.pilot-form p{display:block;margin:1rem 0}
+.pilot-form input{display:block;border:1px solid #8894b2;padding:.5rem;border-radius:.4rem;width:100%}
+.pilot-form button{background:#2541a1;color:white;padding:.6rem 1rem;border-radius:.5rem}
+.pilot-form a{color:#2541a1;text-decoration:underline}
+.pilot-preview a[href^="https:"]{display:none!important}
