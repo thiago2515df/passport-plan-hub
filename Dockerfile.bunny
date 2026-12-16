@@ -14,7 +14,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 COPY --chown=node:node --from=build /app/.output ./.output
 COPY --chown=node:node --from=build /app/bunny-app/generated ./bunny-app/generated
-COPY --chown=node:node bunny-app/package.json bunny-app/package-lock.json bunny-app/launch-bunny.mjs bunny-app/internal-web.mjs bunny-app/core.mjs bunny-app/schema.mjs bunny-app/publication.mjs bunny-app/original-gateway.mjs ./bunny-app/
+COPY --chown=node:node bunny-app/package.json bunny-app/package-lock.json bunny-app/launch-bunny.mjs bunny-app/bunny-deployment-origin.mjs bunny-app/internal-web.mjs bunny-app/core.mjs bunny-app/schema.mjs bunny-app/publication.mjs bunny-app/original-gateway.mjs ./bunny-app/
 RUN cd bunny-app && npm ci --omit=dev
 USER node
 EXPOSE 8080

@@ -4,10 +4,13 @@ import { makeService } from './core.mjs';
 import { createInternalServer } from './internal-web.mjs';
 import { makePublicSnapshot } from './generated/public-snapshot.mjs';
 
+import { resolveDeploymentOrigin } from './bunny-deployment-origin.mjs';
+
 function configured(env) {
-  const origin = new URL(env.PROPOSTAS_ORIGIN);
+  const publicOrigin = resolveDeploymentOrigin(env);
+  const origin = new URL(publicOrigin);
   const db = new URL(env.BUNNY_DATABASE_URL);
-  const validOrigin = origin.origin === env.PROPOSTAS_ORIGIN &&
+  const validOrigin = origin.origin === publicOrigin &&
     origin.protocol === 'https:' && /^[a-z0-9-]+\.bunny\.run$/.test(origin.hostname) && !origin.port;
   const validDatabase = ['https:', 'libsql:'].includes(db.protocol) &&
     /^[a-z0-9]{26}-propostas-novo\.lite\.bunnydb\.net$/i.test(db.hostname) &&
