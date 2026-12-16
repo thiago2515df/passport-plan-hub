@@ -4,6 +4,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { Save, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { bunnyNative } from "@/lib/bunny-native-access";
+import { readNativeCommissions, saveNativeCommissions } from "@/lib/bunny-pacotes";
 import { getSellerCommissions, saveSellerCommissions } from "@/lib/commissions.functions";
 import {
   commissionsSchema,
@@ -99,7 +101,7 @@ export function CommissionSettings({
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["seller-commissions", userId],
-    queryFn: () => read({ data: { userId } }),
+    queryFn: () => bunnyNative ? readNativeCommissions(userId) : read({ data: { userId } }),
     enabled: !!userId,
     retry: false,
   });
@@ -173,7 +175,8 @@ export function CommissionSettings({
               setBusy(true);
               setMessage("");
               try {
-                await save({ data: { userId, ...values } });
+                if (bunnyNative) await saveNativeCommissions(userId, values);
+                else await save({ data: { userId, ...values } });
                 setDraft(null);
                 await Promise.all([
                   client.invalidateQueries({ queryKey: ["seller-commissions"] }),

@@ -14,3 +14,14 @@ export async function forwardOriginalUi(rawPath, method) {
   // Do not pass session cookies, origins, forwarding headers or redirects to the renderer.
   return fetch(target, { method, redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'Accept-Encoding': 'identity' } });
 }
+
+export async function forwardOriginalRpc(rawPath, method, headers, body) {
+  const target = new URL(source + rawPath);
+  if (target.origin !== source || !/^\/_serverFn\/[a-zA-Z0-9_-]{8,128}$/.test(target.pathname) || !['GET','POST'].includes(method)) {
+    return new Response(null,{status:404});
+  }
+  // CSRF stays active in the original application too.
+  headers.set('Accept-Encoding','identity');
+  headers.set('Host','127.0.0.1:3818');
+  return fetch(target,{method,headers,body:method==='POST'?body:undefined,redirect:'manual',signal:AbortSignal.timeout(60000)});
+}

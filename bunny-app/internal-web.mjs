@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { createClient } from '@libsql/client';
 import { makeService } from './core.mjs';
-import { useOriginalUiPath, forwardOriginalUi } from './original-gateway.mjs';
+import { useOriginalUiPath, forwardOriginalUi, forwardOriginalRpc } from './original-gateway.mjs';
 
 const port = 3818;
 export const origin = 'http://127.0.0.1:' + port;
@@ -34,7 +34,8 @@ export function createInternalServer(service, { originalUi = false } = {}) {
         const [file, mime] = assets.get(path);
         return finish(200, await readFile(new URL('./web/' + file, import.meta.url)), mime);
       }
-      if (!path.startsWith('/api/')) return finish(404, '{}');
+      const originalRpc = originalUi && path.startsWith('/_serverFn/');
+      if (!path.startsWith('/api/') && !originalRpc) return finish(404, '{}');
       const headers = new Headers();
       for (const key of ['content-type','origin','cookie','user-agent']) {
         if (typeof req.headers[key] === 'string') headers.set(key, req.headers[key]);
@@ -44,12 +45,21 @@ export function createInternalServer(service, { originalUi = false } = {}) {
       const chunks = [];
       for await (const chunk of req) {
         length += chunk.length;
-        if (length > 70000) return finish(413, '{}');
+        if (length > 270000) return finish(413, '{}');
         chunks.push(chunk);
       }
       const init = { method: req.method, headers };
       if (!['GET','HEAD'].includes(req.method)) init.body = Buffer.concat(chunks);
-      const response = await service.handle(new Request(origin + req.url, init));
+      let response;
+      if (originalRpc) {
+        if (!["GET","POST"].includes(req.method) || (req.method === "POST" && headers.get("origin") !== origin)) return finish(403, '{}');
+        const allowed = await service.handle(new Request(origin + '/api/equipe/eu', {headers}));
+        if (!allowed.ok) return finish(401, '{}');
+        const rpcHeader = req.headers['x-tsr-serverfn'];
+        if (typeof rpcHeader === 'string') headers.set('x-tsr-serverfn', rpcHeader);
+        response = await forwardOriginalRpc(req.url, req.method, headers, init.body);
+        if (response.status >= 300 && response.status < 400) return finish(502, '{}');
+      } else response = await service.handle(new Request(origin + req.url, init));
       const cookies = response.headers.getSetCookie();
       if (cookies.length) res.setHeader('Set-Cookie', cookies);
       return finish(response.status, Buffer.from(await response.arrayBuffer()), response.headers.get('content-type') || 'application/json');

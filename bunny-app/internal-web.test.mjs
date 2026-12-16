@@ -36,6 +36,14 @@ test('a tela interna usa login, cria e edita rascunhos com controle de versão',
     assert.equal(signed.status,200,await signed.clone().text());
     const cookie=signed.headers.getSetCookie()[0].split(';')[0];
     assert.equal((await (await req('/api/equipe/eu',{cookie})).json()).role,'admin');
+    const denied = await req('/api/equipe/permissao?permission=search_hotels',{cookie});
+    assert.equal(denied.status,409);
+    const rules = {hotel:{kind:'percent',value:5.25},air:{kind:'fixed',value:20},bus:{kind:'fixed',value:0}};
+    assert.equal((await req('/api/comissoes',{method:'POST',body:rules,cookie})).status,200);
+    const commission = await (await req('/api/comissoes',{cookie})).json();
+    assert.equal(commission.hotel.value,5.25);
+    assert.equal(commission.configured,true);
+    assert.equal((await req('/api/equipe/permissao?permission=search_hotels',{cookie})).status,200);
     const body={title:'Proposta da equipe',payload:{destination:'Pirenópolis',total_cents:50000}};
     const created=await req('/api/propostas',{method:'POST',body,cookie});
     assert.equal(created.status,201);

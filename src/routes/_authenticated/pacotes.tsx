@@ -28,6 +28,8 @@ import { restoreProposalFlights, restoreProposalFlightOptions, savedFlightSnapsh
 import { toggleHotelSelection, nextFlightSelectionStep, type ProposalSelectionStep } from "@/lib/proposal-selection";
 import { searchFlights } from "@/lib/flights.functions";
 import { saveProposal, getEditableProposal } from "@/lib/proposals.functions";
+import { bunnyNative } from "@/lib/bunny-native-access";
+import { loadNativePackage, saveNativePackage } from "@/lib/bunny-pacotes";
 import { normalizeExtraServices } from "@/lib/extra-services";
 import { ManagementNav } from "@/components/ManagementNav";
 import { Button } from "@/components/ui/button";
@@ -96,7 +98,7 @@ const imageLegToFlight = (
 };
 
 export const Route = createFileRoute("/_authenticated/pacotes")({
-  validateSearch: (search: Record<string, unknown>): { code?: string; mode?: "air" | "bus"; etapa?: PackageStep } => ({ ...(typeof search['code'] === "string" && /^[a-z0-9]{6,12}$/.test(search['code']) ? { code: search['code'] } : {}), ...(search['mode'] === "air" || search['mode'] === "bus" ? { mode: search['mode'] } : {}), ...(parsePackageStep(search['etapa']) ? { etapa: parsePackageStep(search['etapa']) } : {}) }),
+  validateSearch: (search: Record<string, unknown>): { code?: string; mode?: "air" | "bus"; etapa?: PackageStep } => ({ ...(typeof search['code'] === "string" && (bunnyNative ? /^[a-f0-9-]{36}$/ : /^[a-z0-9]{6,12}$/).test(search['code']) ? { code: search['code'] } : {}), ...(search['mode'] === "air" || search['mode'] === "bus" ? { mode: search['mode'] } : {}), ...(parsePackageStep(search['etapa']) ? { etapa: parsePackageStep(search['etapa']) } : {}) }),
   head: () => ({
     meta: [
       { title: "Pacotes — Excursão Brasília" },
@@ -124,12 +126,14 @@ function Index() {
   const stepTopRef = useRef<HTMLElement>(null);
   const queryClient = useQueryClient();
   const loadEditable = useServerFn(getEditableProposal);
+  const nativeSaved = useRef<{ code: string; revisionTime: number } | null>(null);
+  const [nativeSaveNotice, setNativeSaveNotice] = useState("");
   const access = useAccess();
   const paymentRulesFn = useServerFn(getProposalPaymentRules);
   const paymentRulesQuery = useQuery({
     queryKey: ["proposal-payment-rules"],
     queryFn: () => paymentRulesFn(),
-    enabled: access.allowed,
+    enabled: access.allowed && !bunnyNative,
     staleTime: 5 * 60_000,
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
@@ -209,10 +213,13 @@ function Index() {
     setS(previous => ({ ...previous, transport: makeTransport(mode, previous.destino) }));
   }, [mode]);
   useEffect(() => {
+    nativeSaved.current = null;
     if (!editingCode) return;
     let alive = true; setEditLoading(true);
-    loadEditable({ data: editingCode }).then(row => {
+    const request = bunnyNative ? loadNativePackage(editingCode) : loadEditable({ data: editingCode });
+    request.then(row => {
       if (!alive) return;
+      if ("revisionTime" in row && typeof row.revisionTime === "number") nativeSaved.current = { code: row.code, revisionTime: row.revisionTime };
       const proposal = decodeProposal(row.payload);
       setOwnerId(row.ownerId ?? undefined);
       if (!proposal) throw new Error("Proposta inválida.");
@@ -643,6 +650,7 @@ function Index() {
       summaryRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
+    setNativeSaveNotice("");
     setSaving(true);
     try {
       const chosen = (multiMode ? [multiHotelBundle(multiStays)] : sel.map(id => selectedOffers[id]).filter((h): h is Hotel => Boolean(h)))
@@ -651,8 +659,19 @@ function Index() {
       if (fresh.error || !fresh.data) throw new Error("Não foi possível verificar as comissões. Tente novamente.");
       const confirmed = requireConfiguredCommissions(fresh.data, commissions.data?.updatedAt ?? "");
       const { extras: _extras, telefone: _telefone, email: _email, ...proposalSearch } = s;
-      const { code } = await saveProp({ data: { commissionUpdatedAt: confirmed.updatedAt!, ...(editingCode ? { code: editingCode } : {}), payload: encodeProposal({ s: { ...proposalSearch, blackFriday, ...(multiMode ? { extras: normalizeExtraServices(s.extras, "a proposta") } : {}), rav: 0, cliente: clientName, hospedes: hosp, destinationId: destId, rooms, adults, childAges: kids, roomOccupancies: roomGuests, selectedFlights: savedFlightSnapshot(pickF), selectedFlightOptions: savedFlightOptionsSnapshot(flightOptions),
-        multiHotelStays: multiMode ? multiStays.map(stay => ({ checkin: stay.checkin, checkout: stay.checkout, ...(stay.hotel ? { hotel: { ...stay.hotel } } : {}) })) : undefined }, hotels: chosen }) } });
+      const payload = encodeProposal({ s: { ...proposalSearch, blackFriday, ...(multiMode ? { extras: normalizeExtraServices(s.extras, "a proposta") } : {}), rav: 0, cliente: clientName, hospedes: hosp, destinationId: destId, rooms, adults, childAges: kids, roomOccupancies: roomGuests, selectedFlights: savedFlightSnapshot(pickF), selectedFlightOptions: savedFlightOptionsSnapshot(flightOptions),
+        multiHotelStays: multiMode ? multiStays.map(stay => ({ checkin: stay.checkin, checkout: stay.checkout, ...(stay.hotel ? { hotel: { ...stay.hotel } } : {}) })) : undefined } , hotels: chosen });
+      if (bunnyNative) {
+        const prior = nativeSaved.current;
+        if (editingCode && prior?.code !== editingCode) throw new Error("Reabra o rascunho antes de salvar.");
+        const row = await saveNativePackage({ payload, ...(prior ?? {}) });
+        nativeSaved.current = row;
+        if (!editingCode) void navigate({ search: previous => ({ ...previous, code: row.code }), replace: true });
+        setNativeSaveNotice("Rascunho salvo na Bunny. Nenhum link de cliente foi gerado.");
+        queryClient.invalidateQueries({ queryKey: ["proposal-board"] });
+        return;
+      }
+      const { code } = await saveProp({ data: { commissionUpdatedAt: confirmed.updatedAt!, ...(editingCode ? { code: editingCode } : {}), payload } });
       const url = `${window.location.origin}/p/${code}`;
       setLink(url);
       const destinationName = (s.destino.split(",")[0] || s.destino).trim();
@@ -830,7 +849,7 @@ function Index() {
               ⚠️ {clientNameError}
             </div>
           )}
-        </div>}<Button disabled={!access.allowed || !commissions.ready || !selectionCount || uploading || saving || editLoading} onClick={gerar} className="mt-4 h-11 w-full"><Link2 className="h-4 w-4" />{uploading ? "Enviando passagem…" : saving ? "Salvando…" : editingCode ? "Salvar alterações" : mobile ? "Gerar proposta" : "Gerar link"}</Button>{!access.loading && !access.allowed && <p className="mt-2 text-xs text-muted-foreground">Geração de propostas disponível após a liberação do seu acesso.</p>}{link && <div className="mt-3 rounded-lg bg-success px-3 py-3 text-sm font-semibold text-success-foreground"><Check className="mr-1.5 inline h-4 w-4" />Proposta copiada com sucesso. Encaminhar para o cliente.</div>}</div></div></div>}
+        </div>}<Button disabled={!access.allowed || !commissions.ready || !selectionCount || uploading || saving || editLoading} onClick={gerar} className="mt-4 h-11 w-full"><Link2 className="h-4 w-4" />{uploading ? "Enviando passagem…" : saving ? "Salvando…" : editingCode ? "Salvar alterações" : bunnyNative ? "Salvar rascunho" : mobile ? "Gerar proposta" : "Gerar link"}</Button>{!access.loading && !access.allowed && <p className="mt-2 text-xs text-muted-foreground">Geração de propostas disponível após a liberação do seu acesso.</p>}{nativeSaveNotice && <p className="mt-3 text-sm font-semibold text-primary" role="status">{nativeSaveNotice}</p>}{link && <div className="mt-3 rounded-lg bg-success px-3 py-3 text-sm font-semibold text-success-foreground"><Check className="mr-1.5 inline h-4 w-4" />Proposta copiada com sucesso. Encaminhar para o cliente.</div>}</div></div></div>}
     {hotelMapOpen && !multiMode && <HotelMapPicker hotels={list} selectedIds={sel} onToggle={toggle} onClose={() => setHotelMapOpen(false)} />}
         {flowActive && commissions.ready && !flowLoading && (step === "hoteis" || step === "voos") && <MobilePackageFooter label={step === "hoteis" ? transport.mode === "air" ? "Próximo: voos" : transport.mode === "bus" ? "Próximo: transporte" : "Próximo: resumo" : "Próximo: resumo"} detail={step === "hoteis" ? (multiMode ? `${multiStays.filter(stay => Boolean(stay.hotel)).length} de ${multiStays.length} hospedagens` : `${sel.length} ${sel.length === 1 ? "hotel selecionado" : "hotéis selecionados"}`) : transport.mode === "air" ? `${Number(outboundReady) + Number(inboundReady)}/2 voos selecionados` : "Confira os dados do transporte"} disabled={flowLoading || !selectionCount || uploading || (step === "voos" && transport.mode === "air" && !flightsReady)} onNext={nextStep} />}
   </main>{gallery && <HotelGallery hotel={gallery} stay={{ checkin: s.checkin, checkout: s.checkout, adults: adults + kids.length }} onClose={() => setGallery(null)} />}</div>;

@@ -26,6 +26,7 @@ export async function verify(client) {
       checked(profile?.user?.id, 'provisionamento não retornou um ID');
       ids.push(profile.user.id);
       await tx.execute({ sql: "INSERT INTO proposal_staff (user_id,role) VALUES (?,'seller')", args: [profile.user.id] });
+      await tx.execute({ sql: "INSERT INTO seller_proposal_permissions VALUES (?, 'create_proposals')", args: [profile.user.id] });
     }
     phase = 'login';
     const app = makeService(options);

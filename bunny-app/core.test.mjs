@@ -14,7 +14,7 @@ test('login real e acesso a propostas separado por vendedor', async () => {
   const secret = randomBytes(32).toString('hex');
   const options = { client, origin, secret, local: true };
   try {
-    await client.executeMultiple(await readFile(new URL('./migrations/001-init.sql', import.meta.url), 'utf8'));
+    for (const file of ['001-init.sql','002-proposal-workflow.sql']) await client.executeMultiple(await readFile(new URL('./migrations/' + file, import.meta.url), 'utf8'));
     const provisioning = makeService({ ...options, provisioning: true });
     for (const role of ['seller', 'other', 'admin', 'unauthorized']) {
       const { user } = await provisioning.auth.api.signUpEmail({
@@ -22,6 +22,7 @@ test('login real e acesso a propostas separado por vendedor', async () => {
       });
       if (role !== 'unauthorized') {
         await client.execute({ sql: 'INSERT INTO proposal_staff (user_id, role) VALUES (?, ?)', args: [user.id, role === 'other' ? 'seller' : role] });
+        await client.execute({sql:"INSERT INTO seller_proposal_permissions VALUES (?, 'create_proposals')",args:[user.id]});
       }
     }
 
@@ -45,6 +46,9 @@ test('login real e acesso a propostas separado por vendedor', async () => {
     const seller = await signin('seller');
     const other = await signin('other');
     const admin = await signin('admin');
+    assert.equal((await req('/api/comissoes', { method:'POST', body: {}, cookie:seller })).status,403);
+    assert.equal((await req('/api/equipe/permissao?permission=search_hotels', {cookie:seller})).status,403);
+
     const unauthorized = await signin('unauthorized');
     assert.equal((await req('/api/equipe/eu', { cookie: unauthorized })).status, 401);
     const body = { title: 'Pirenópolis', payload: { items: [{ name: 'Demonstração', price: 500 }] } };

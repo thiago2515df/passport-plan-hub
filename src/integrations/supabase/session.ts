@@ -1,3 +1,4 @@
+import { bunnyIdentity, bunnyNative } from "@/lib/bunny-native-access";
 import { proposalStaging } from "@/lib/proposal-environment";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -19,6 +20,10 @@ function tokenFromLocalStorage(): string | undefined {
 }
 
 export async function getValidAccessToken() {
+  if (bunnyNative) {
+    if (!await bunnyIdentity()) throw new Error("Seu acesso não está ativo.");
+    return "session-managed-by-bunny-server";
+  }
   const current = await supabase.auth.getSession();
   if (current.data.session?.access_token) return current.data.session.access_token;
 

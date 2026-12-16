@@ -1,3 +1,5 @@
+import { getRequest } from "@tanstack/react-start/server";
+import { bunnyNative } from "@/lib/bunny-native-access";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { commissionSettingsFromRow } from "@/lib/commission-rules";
 
@@ -5,6 +7,16 @@ export async function authorizeServerToken(
   accessToken: string,
   permission?: "search_hotels" | "search_flights" | "create_proposals" | "manage_transport",
 ) {
+  if (bunnyNative) {
+    const cookie = getRequest()?.headers.get("cookie");
+    if (!cookie || accessToken !== "session-managed-by-bunny-server") throw new Error("Entre no sistema para continuar.");
+    const url = new URL("http://127.0.0.1:3818/api/equipe/permissao");
+    if (permission) url.searchParams.set("permission", permission);
+    const response = await fetch(url, { headers: { Cookie: cookie }, redirect: "error", signal: AbortSignal.timeout(5000) });
+    if (response.status === 409) throw new Error("O administrador precisa confirmar suas comissões antes de pesquisar.");
+    if (!response.ok) throw new Error("Seu acesso não permite esta operação.");
+    return await response.json() as { userId: string; admin: boolean };
+  }
   const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(accessToken);
   const user = authData?.user;
   if (authError || !user?.id) {

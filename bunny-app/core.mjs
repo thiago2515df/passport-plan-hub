@@ -7,7 +7,7 @@ import * as schema from './schema.mjs';
 const json = (body, status = 200) => Response.json(body, {
   status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
 });
-const MAX_BYTES = 64 * 1024;
+const MAX_BYTES = 256 * 1024;
 async function readJson(request) {
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw Error('content-type');
   const reader = request.body?.getReader();
@@ -58,17 +58,69 @@ export function makeService({ client, origin, secret, provisioning = false, loca
   return {
     auth,
     async handle(request) {
-      const { pathname } = new URL(request.url);
+      const { pathname, searchParams } = new URL(request.url);
       if (request.method !== 'GET' && request.headers.get('origin') !== origin) return blocked();
       if (pathname.startsWith('/api/auth/')) {
         const authMethods = { '/api/auth/sign-in/email': 'POST', '/api/auth/sign-out': 'POST', '/api/auth/get-session': 'GET' };
         if (!Object.hasOwn(authMethods, pathname) || authMethods[pathname] !== request.method) return json({}, 404);
         return auth.handler(request);
       }
-      if (!pathname.startsWith('/api/propostas') && pathname !== '/api/equipe/eu') return json({}, 404);
+      const commissionRoute = pathname.match(/^\/api\/comissoes(?:\/([A-Za-z0-9_-]{1,100}))?$/);
+      if (!pathname.startsWith('/api/propostas') && pathname !== '/api/equipe/eu' && pathname !== '/api/equipe/permissao' && !commissionRoute) return json({}, 404);
       const who = await actor(request.headers);
       if (!who) return json({ erro: 'Entre com uma conta da equipe.' }, 401);
       if (pathname === '/api/equipe/eu' && request.method === 'GET') return json({ id: who.id, name: who.name, role: who.role });
+      if (pathname === '/api/equipe/permissao') {
+        if (request.method !== 'GET') return json({},404);
+        const permission = searchParams.get('permission') || '';
+        if (permission && !['search_hotels','search_flights','manage_transport','create_proposals'].includes(permission)) return blocked();
+        if (permission && who.role !== 'admin') {
+          const right = await client.execute({sql:"SELECT permission FROM seller_proposal_permissions WHERE user_id=? AND permission=?",args:[who.id,permission]});
+          if (!right.rows.length) return blocked();
+        }
+        if (['search_hotels','search_flights'].includes(permission)) {
+          const rates = await client.execute({sql:"SELECT count(*) AS n FROM seller_proposal_commissions WHERE seller_id=?",args:[who.id]});
+          const stamp = await client.execute({sql:"SELECT updated_at FROM proposal_workspace_settings WHERE key=?",args:['commission:'+who.id]});
+          if (rates.rows[0]?.n !== 3 || !stamp.rows.length) return json({erro:"As comissões precisam ser confirmadas antes de pesquisar."},409);
+        }
+        return json({userId:who.id,admin:who.role==='admin'});
+      }
+      if (commissionRoute) {
+        const target = commissionRoute[1] || who.id;
+        const services = ['hotel', 'air', 'bus'];
+        if (target !== who.id && who.role !== 'admin') return blocked();
+        const configKey = 'commission:' + target;
+        if (request.method === 'GET') {
+          const got = await client.execute({ sql: "SELECT service,kind,amount FROM seller_proposal_commissions WHERE seller_id = ?", args: [target] });
+          const saved = await client.execute({ sql: "SELECT updated_at FROM proposal_workspace_settings WHERE key = ?", args: [configKey] });
+          const rules = Object.fromEntries(services.map(service => {
+            const rule = got.rows.find(row => row.service === service);
+            return [service, rule ? {kind:rule.kind, value: Number(rule.amount)/100} : {kind:'fixed',value:0}];
+          }));
+          return json({...rules, configured: got.rows.length === 3 && !!saved.rows[0], updatedAt: saved.rows[0] ? new Date(Number(saved.rows[0].updated_at)).toISOString() : null});
+        }
+        if (request.method !== 'POST') return json({},404);
+        if (who.role !== 'admin') return blocked();
+        let body;
+        try { body = await readJson(request); } catch { return json({},400); }
+        if (!services.every(s => ['fixed','percent'].includes(body?.[s]?.kind) &&
+          typeof body[s].value === 'number' && Number.isFinite(body[s].value) && body[s].value >= 0 &&
+          body[s].value <= (body[s].kind === 'percent' ? 100 : 1000000))) return json({},400);
+        const member = await client.execute({sql:"SELECT user_id FROM proposal_staff WHERE user_id=? AND active=1",args:[target]});
+        if (!member.rows.length) return json({},404);
+        await client.batch([
+          ...services.map(service => ({sql:"INSERT INTO seller_proposal_commissions (seller_id,service,kind,amount) VALUES (?,?,?,?) ON CONFLICT(seller_id,service) DO UPDATE SET kind=excluded.kind, amount=excluded.amount",args:[target,service,body[service].kind,Math.round(body[service].value*100)]})),
+          {sql:"INSERT INTO proposal_workspace_settings (key,value_json,updated_by,updated_at) VALUES (?,'true',?,?) ON CONFLICT(key) DO UPDATE SET updated_by=excluded.updated_by, updated_at=max(proposal_workspace_settings.updated_at+1,excluded.updated_at)",args:[configKey,who.id,Date.now()]},
+        ], 'write');
+        return json({ok:true});
+      }
+      if (who.role === 'seller') {
+        const { rows } = await client.execute({
+          sql: "SELECT permission FROM seller_proposal_permissions WHERE user_id = ? AND permission = 'create_proposals'",
+          args: [who.id],
+        });
+        if (!rows.length) return blocked();
+      }
       if (pathname === '/api/propostas' && request.method === 'POST') {
         let input;
         try { input = await readJson(request); } catch { return json({ erro: 'Dados inválidos.' }, 400); }
@@ -110,10 +162,10 @@ export function makeService({ client, origin, secret, provisioning = false, loca
         return json({}, visible.rows.length ? 409 : 404);
       }
       const { rows } = await client.execute({
-        sql: 'SELECT id, title, payload, updated_at FROM bunny_proposals WHERE ' + matchWhere, args: matchArgs,
+        sql: 'SELECT id, title, payload, updated_at, owner_id FROM bunny_proposals WHERE ' + matchWhere, args: matchArgs,
       });
       const row = rows[0];
-      return row ? json({ id: row.id, title: row.title, payload: JSON.parse(row.payload), updated_at: row.updated_at }) : json({}, 404);
+      return row ? json({ id: row.id, title: row.title, payload: JSON.parse(row.payload), updated_at: row.updated_at, ownerId: row.owner_id }) : json({}, 404);
     },
   };
 }
