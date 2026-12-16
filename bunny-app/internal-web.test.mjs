@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createClient } from '@libsql/client';
 import { makeService } from './core.mjs';
+import { makePublicSnapshot } from './generated/public-snapshot.mjs';
 import { origin, createInternalServer, provisionFirstAdmin } from './internal-web.mjs';
 
 test('a tela interna usa login, cria e edita rascunhos com controle de versão', async () => {
@@ -22,7 +23,7 @@ test('a tela interna usa login, cria e edita rascunhos com controle de versão',
     const details = {name:'Admin',email:'admin@example.invalid',password:'Strong-Local-Only-password'};
     assert.equal(await provisionFirstAdmin(client,config,details),true);
     assert.equal(await provisionFirstAdmin(client,config,{...details,email:'not-added@example.invalid'}),false);
-    server=createInternalServer(makeService(config)); server.listen(3818,'127.0.0.1'); await once(server,'listening');
+    server=createInternalServer(makeService({...config,makeSnapshot:makePublicSnapshot})); server.listen(3818,'127.0.0.1'); await once(server,'listening');
     const req = (path, { method = 'GET', body, cookie, caller = origin } = {}) =>
       fetch(origin + path, { method,
         headers: {'Content-Type':'application/json',Origin:caller,...(cookie?{Cookie:cookie}:{})},
@@ -53,6 +54,32 @@ test('a tela interna usa login, cria e edita rascunhos com controle de versão',
     assert.equal(changed.status,200);
     assert.equal((await req('/api/propostas/'+saved.id,{method:'PATCH',body:edit,cookie})).status,409);
     assert.equal((await (await req('/api/propostas/'+saved.id,{cookie})).json()).title,'Proposta revisada');
+    const payload = Buffer.from(JSON.stringify({
+      s:{cliente:'Demonstração',email:'nao-mostrar@example.invalid',telefone:'privado',destino:'Pirenópolis',checkin:'2027-01-01',checkout:'2027-01-02',hospedes:'2',rav:0,interestFreeInstallments:0},
+      hotels:[{name:'Hotel',address:'Centro',stars:3,nightly:100,total:100,image:'',sourceUrl:'https://supplier.example/private'}],
+    })).toString('base64');
+    const nativeSaved=await (await req('/api/propostas',{method:'POST',body:{title:'Pirenópolis',payload:{encoded:payload}},cookie})).json();
+    const published = () => req('/api/propostas/'+nativeSaved.id+'/publicar',{method:'POST',cookie,body:{updated_at:nativeSaved.updated_at,commissionUpdatedAt:commission.updatedAt}});
+    const first = await published();
+    assert.equal(first.status,201,await first.clone().text());
+    const oldLink=await first.json();
+    const second=await published();
+    assert.equal(second.status,201);
+    const link=await second.json();
+    const endpoint=path=>'/api/public/propostas/'+path.split('/').at(-1);
+    assert.equal((await req(endpoint(oldLink.path))).status,404);
+    const pub = await (await req(endpoint(link.path))).json();
+    const visible=JSON.parse(Buffer.from(pub.payload,'base64').toString('utf8'));
+    assert.equal(visible.hotels[0].total,105.25);
+    assert.equal(visible.s.email,undefined);
+    assert.equal(visible.hotels[0].sourceUrl,undefined);
+    const confirm = body => req(endpoint(link.path)+'/aceite',{method:'POST',body});
+    assert.equal((await confirm({agreed:true,hotelIndex:0,totalCents:1})).status,409);
+    assert.equal((await confirm({agreed:true,hotelIndex:0,totalCents:10525})).status,201);
+    assert.equal((await confirm({agreed:true,hotelIndex:0,totalCents:10525})).status,200);
+    assert.equal((await published()).status,409);
+    assert.equal((await req('/api/propostas/'+nativeSaved.id,{method:'PATCH',body:{title:'Mudança',payload:{encoded:payload},updated_at:nativeSaved.updated_at},cookie})).status,409);
+    assert.equal((await client.execute('SELECT count(*) AS n FROM proposal_acceptances')).rows[0].n,1);
     const out=await req('/api/auth/sign-out',{method:'POST',body:{},cookie});
     assert.equal(out.status,200);
     assert.equal((await req('/api/propostas',{cookie})).status,401);

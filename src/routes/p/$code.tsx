@@ -7,6 +7,7 @@ import { customerNotice } from "@/lib/proposal-status";
 import { getProposal } from "@/lib/proposals.functions";
 import { proposalPreviewMeta } from "@/lib/proposal-preview";
 import { ProposalView } from "../proposta";
+import { bunnyNative } from "@/lib/bunny-native-access";
 
 export const Route = createFileRoute("/p/$code")({
   head: () => ({
@@ -32,7 +33,15 @@ function ShortProposal() {
 
   useEffect(() => {
     let alive = true;
-    const refresh = () => fetchProposal({ data: code }).then(r => { if (alive) { setPayload(r.payload); setAcceptance(r.acceptance); setState(r.state); } }).catch(() => { if (alive) { setPayload(null); setState("missing"); } });
+    const load = async () => {
+      if (!bunnyNative) return fetchProposal({ data: code });
+      const response = await fetch("/api/public/propostas/" + encodeURIComponent(code), { cache: "no-store" });
+      if (!response.ok) return { payload: null, acceptance: null, state: "missing" as const };
+      const row = await response.json();
+      return { payload: typeof row.payload === "string" ? row.payload : null, acceptance: row.acceptance ?? null,
+        state: row.acceptance ? "approved" as const : "active" as const };
+    };
+    const refresh = () => load().then(r => { if (alive) { setPayload(r.payload); setAcceptance(r.acceptance); setState(r.state); } }).catch(() => { if (alive) { setPayload(null); setState("missing"); } });
     void refresh();
     const timer = window.setInterval(refresh, 10000);
     return () => { alive = false; window.clearInterval(timer); };

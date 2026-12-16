@@ -57,8 +57,13 @@ export function createInternalServer(service, { originalUi = false } = {}) {
         if (!allowed.ok) return finish(401, '{}');
         const rpcHeader = req.headers['x-tsr-serverfn'];
         if (typeof rpcHeader === 'string') headers.set('x-tsr-serverfn', rpcHeader);
+        const fetchSite = req.headers['sec-fetch-site'];
+        if (fetchSite === 'same-origin') headers.set('Sec-Fetch-Site', fetchSite);
         response = await forwardOriginalRpc(req.url, req.method, headers, init.body);
         if (response.status >= 300 && response.status < 400) return finish(502, '{}');
+        for (const key of ['x-tss-serialized','x-tss-framed','x-tss-raw']) {
+          if (response.headers.has(key)) res.setHeader(key, response.headers.get(key));
+        }
       } else response = await service.handle(new Request(origin + req.url, init));
       const cookies = response.headers.getSetCookie();
       if (cookies.length) res.setHeader('Set-Cookie', cookies);
@@ -107,7 +112,9 @@ async function start() {
   }
   const client = createClient({ url: 'https://' + url.hostname.toLowerCase(), authToken: token });
   const options = { client, origin, secret: randomBytes(32).toString('hex'), local: true };
-  const service = makeService(options);
+  const originalUi = process.env.BUNNY_ORIGINAL_UI === "1";
+  const snapshot = originalUi ? await import("./generated/public-snapshot.mjs") : undefined;
+  const service = makeService({ ...options, makeSnapshot: snapshot?.makePublicSnapshot });
   startupPhase = 'acessar o banco da Bunny';
   const { rows } = await client.execute("SELECT user_id FROM proposal_staff WHERE role = 'admin' AND active = 1 LIMIT 1");
   if (!rows.length) {
@@ -120,7 +127,7 @@ async function start() {
   }
   else console.log('Banco conectado. A conta administrativa existente não foi alterada.');
   startupPhase = 'abrir a porta interna';
-  const server = createInternalServer(service, { originalUi: process.env.BUNNY_ORIGINAL_UI === "1" });
+  const server = createInternalServer(service, { originalUi });
   server.on('error', () => { console.error('Não foi possível abrir a porta da área interna.'); client.close(); process.exitCode = 1; });
   server.listen(port, process.env.BUNNY_INTERNAL_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1', () => console.log('Área interna pronta em ' + origin + ' (apenas via túnel).'));
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => client.close()));

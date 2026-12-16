@@ -16,6 +16,7 @@ import { CustomerPackagePrice } from "@/components/CustomerPackagePrice";
 import { PaymentOptionsDialog } from "@/components/PaymentOptionsDialog";
 import { acceptProposalPackage } from "@/lib/proposals.functions";
 import { AgencyLogo } from "@/components/AgencyLogo";
+import { bunnyNative } from "@/lib/bunny-native-access";
 
 export const Route = createFileRoute("/proposta")({
   validateSearch: (s: Record<string, unknown>) => ({ t: String(s["t"] ?? "") }),
@@ -50,7 +51,7 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
     } catch {
       return null;
     }
-  }, staleTime: 60000 });
+  }, staleTime: 60000, enabled: !bunnyNative });
   const acceptPackage = useServerFn(acceptProposalPackage);
   const [active, setActive] = useState<Hotel | null>(null);
   const [activeStay, setActiveStay] = useState<{ checkin: string; checkout: string } | null>(null);
@@ -98,7 +99,16 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
     if (!pick || chosenIndex === null || confirming || isConfirmed) return;
     if (!code) { setConfirmError("Solicite à agência o link atualizado para confirmar este pacote."); return; }
     setConfirming(true); setConfirmError("");
-    try { await acceptPackage({ data: { code, hotelIndex: chosenIndex, total: pick.total } }); setConfirmed(true); }
+    try {
+      if (bunnyNative) {
+        const response = await fetch("/api/public/propostas/" + encodeURIComponent(code) + "/aceite", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hotelIndex: chosenIndex, totalCents: Math.round(pick.total * 100), agreed: true }),
+        });
+        if (!response.ok) throw new Error("Não foi possível confirmar. Confira o link e o valor da proposta.");
+      } else await acceptPackage({ data: { code, hotelIndex: chosenIndex, total: pick.total } });
+      setConfirmed(true);
+    }
     catch (e) { setConfirmError(e instanceof Error ? e.message : "Não foi possível confirmar. Tente novamente."); }
     finally { setConfirming(false); }
   };
@@ -118,7 +128,28 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
         </div>
       </header>
 
-      <section className="relative overflow-hidden bg-navy">
+      {bunnyNative ? (
+        <section className="border-b border-border bg-secondary/40">
+          <div className="mx-auto max-w-6xl px-4 py-5 sm:px-5 sm:py-8">
+            <div className="rounded-2xl bg-navy p-5 text-white shadow-sm sm:p-8">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-sky-200">{blackFriday ? "Black Friday · Proposta de viagem" : "Proposta de viagem"}</p>
+              <h1 className="break-words text-3xl font-extrabold leading-tight sm:text-5xl">{destino}</h1>
+              {cliente && <p className="mt-2 break-words text-sm text-sky-100">Preparada para <strong className="text-white">{cliente}</strong></p>}
+              <dl className="mt-5 grid gap-2 sm:grid-cols-3">
+                {[
+                  { Icon: Calendar, label: "Período da viagem", value: `${fmt(p.s.checkin)} a ${fmt(p.s.checkout)}` },
+                  { Icon: Moon, label: "Duração", value: `${nights} ${nights === 1 ? "noite" : "noites"}` },
+                  { Icon: Users, label: "Hóspedes", value: p.s.hospedes },
+                ].map(({ Icon, label, value }) => <div className="grid grid-cols-[24px_minmax(0,1fr)] gap-x-2 rounded-xl border border-white/15 bg-white/10 px-3 py-2.5" key={label}>
+                  <Icon className="row-span-2 mt-1 h-4 w-4 text-sky-200" aria-hidden="true" />
+                  <dt className="text-xs text-sky-100">{label}</dt>
+                  <dd className="min-w-0 break-words text-sm font-semibold text-white">{value}</dd>
+                </div>)}
+              </dl>
+            </div>
+          </div>
+        </section>
+      ) : <section className="relative overflow-hidden bg-navy">
         {!aiFailed ? (
           <img src={aiHero} alt="" onError={() => setAiFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
         ) : (
@@ -150,7 +181,7 @@ export function ProposalView({ p, code, acceptance }: { p: ReturnType<typeof dec
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       <div className="relative z-10 mx-auto max-w-6xl px-3 sm:px-4">
         <nav className="sticky top-[57px] z-20 mt-2 grid grid-cols-3 overflow-hidden rounded-xl border border-border bg-card shadow-sm sm:static sm:mt-4 sm:rounded-t-2xl sm:border-x-0 sm:border-t-0 sm:shadow-none">

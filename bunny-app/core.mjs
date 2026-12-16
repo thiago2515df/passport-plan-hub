@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from '@better-auth/drizzle-adapter';
 import { drizzle } from 'drizzle-orm/libsql';
+import { publicationHandlers } from "./publication.mjs";
 import * as schema from './schema.mjs';
 
 const json = (body, status = 200) => Response.json(body, {
@@ -28,7 +29,7 @@ async function readJson(request) {
   }
 }
 
-export function makeService({ client, origin, secret, provisioning = false, local = false }) {
+export function makeService({ client, origin, secret, provisioning = false, local = false, makeSnapshot }) {
   const url = new URL(origin);
   if (url.origin !== origin || url.username || url.password || url.search || url.hash ||
       !(url.protocol === 'https:' || (local && origin === 'http://127.0.0.1:3818')) ||
@@ -55,11 +56,18 @@ export function makeService({ client, origin, secret, provisioning = false, loca
     return role === 'admin' || role === 'seller' ? { id: session.user.id, name: session.user.name, role } : null;
   };
   const blocked = () => json({ erro: 'Acesso não autorizado.' }, 403);
+  const links = publicationHandlers({ client, makeSnapshot, json, readJson });
   return {
     auth,
     async handle(request) {
       const { pathname, searchParams } = new URL(request.url);
       if (request.method !== 'GET' && request.headers.get('origin') !== origin) return blocked();
+      const publicLink = pathname.match(/^\/api\/public\/propostas\/([a-f0-9]{48})(\/aceite)?$/);
+      if (publicLink && makeSnapshot) {
+        if (!publicLink[2] && request.method === 'GET') return links.view(publicLink[1]);
+        if (publicLink[2] && request.method === 'POST') return links.accept(publicLink[1],request);
+        return json({},405);
+      }
       if (pathname.startsWith('/api/auth/')) {
         const authMethods = { '/api/auth/sign-in/email': 'POST', '/api/auth/sign-out': 'POST', '/api/auth/get-session': 'GET' };
         if (!Object.hasOwn(authMethods, pathname) || authMethods[pathname] !== request.method) return json({}, 404);
@@ -121,6 +129,8 @@ export function makeService({ client, origin, secret, provisioning = false, loca
         });
         if (!rows.length) return blocked();
       }
+      const publish = pathname.match(/^\/api\/propostas\/([a-f0-9-]{36})\/publicar$/);
+      if (publish) return links.publish(publish[1],who,request);
       if (pathname === '/api/propostas' && request.method === 'POST') {
         let input;
         try { input = await readJson(request); } catch { return json({ erro: 'Dados inválidos.' }, 400); }
@@ -154,7 +164,7 @@ export function makeService({ client, origin, secret, provisioning = false, loca
             !Number.isSafeInteger(input.updated_at) || input.updated_at < 0) return json({ erro: "Dados inválidos." }, 400);
         const { rows } = await client.execute({
           sql: "UPDATE bunny_proposals SET title = ?, payload = ?, updated_at = max(updated_at + 1, ?) WHERE " +
-            matchWhere + " AND updated_at = ? RETURNING id, updated_at",
+            matchWhere + " AND updated_at = ? AND NOT EXISTS(SELECT 1 FROM proposal_acceptances WHERE proposal_id=bunny_proposals.id) RETURNING id, updated_at",
           args: [input.title.trim(), JSON.stringify(input.payload), Date.now(), ...matchArgs, input.updated_at],
         });
         if (rows.length) return json({ id: rows[0].id, updated_at: rows[0].updated_at });

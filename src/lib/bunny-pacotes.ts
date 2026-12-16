@@ -48,3 +48,17 @@ export async function saveNativeCommissions(userId: string, rules: SellerCommiss
   });
   if (!result.ok) throw new Error("Não foi possível salvar as comissões na Bunny.");
 }
+
+export async function publishNativePackage(code: string, updated_at: number, commissionUpdatedAt: string) {
+  const response = await fetch("/api/propostas/" + encodeURIComponent(code) + "/publicar", {
+    method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ updated_at, commissionUpdatedAt }),
+  });
+  if (!response.ok) {
+    const value = await response.json().catch(() => null);
+    throw new Error(typeof value?.erro === "string" ? value.erro : "Não foi possível gerar o link.");
+  }
+  const result = await response.json();
+  if (typeof result.path !== "string" || !/^\/p\/[a-f0-9]{48}$/.test(result.path)) throw new Error("Link de proposta inválido.");
+  return result as { path: string; expiresAt: string };
+}
