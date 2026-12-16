@@ -79,7 +79,7 @@ export function makeService({ client, origin, secret, provisioning = false, loca
           sql: 'INSERT INTO bunny_proposals (id, owner_id, title, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
           args: [id, who.id, input.title.trim(), JSON.stringify(input.payload), now, now],
         });
-        return json({ id }, 201);
+        return json({ id, updated_at: now }, 201);
       }
       if (pathname === '/api/propostas' && request.method === 'GET') {
         const all = who.role === 'admin';
@@ -90,14 +90,30 @@ export function makeService({ client, origin, secret, provisioning = false, loca
         return json({ propostas: rows.map(row => ({ id: row.id, title: row.title, updated_at: row.updated_at })) });
       }
       const match = pathname.match(/^\/api\/propostas\/([a-f0-9-]{36})$/);
-      if (!match || request.method !== 'GET') return json({}, 404);
+      if (!match || !["GET", "PATCH"].includes(request.method)) return json({}, 404);
       const all = who.role === 'admin';
+      const matchWhere = "id = ?" + (all ? "" : " AND owner_id = ?");
+      const matchArgs = all ? [match[1]] : [match[1], who.id];
+      if (request.method === "PATCH") {
+        let input;
+        try { input = await readJson(request); } catch { return json({ erro: "Dados inválidos." }, 400); }
+        if (typeof input?.title !== "string" || !input.title.trim() || input.title.length > 160 ||
+            !input.payload || typeof input.payload !== "object" || Array.isArray(input.payload) ||
+            !Number.isSafeInteger(input.updated_at) || input.updated_at < 0) return json({ erro: "Dados inválidos." }, 400);
+        const { rows } = await client.execute({
+          sql: "UPDATE bunny_proposals SET title = ?, payload = ?, updated_at = max(updated_at + 1, ?) WHERE " +
+            matchWhere + " AND updated_at = ? RETURNING id, updated_at",
+          args: [input.title.trim(), JSON.stringify(input.payload), Date.now(), ...matchArgs, input.updated_at],
+        });
+        if (rows.length) return json({ id: rows[0].id, updated_at: rows[0].updated_at });
+        const visible = await client.execute({ sql: "SELECT id FROM bunny_proposals WHERE " + matchWhere, args: matchArgs });
+        return json({}, visible.rows.length ? 409 : 404);
+      }
       const { rows } = await client.execute({
-        sql: 'SELECT id, title, payload FROM bunny_proposals WHERE id = ?' + (all ? '' : ' AND owner_id = ?'),
-        args: all ? [match[1]] : [match[1], who.id],
+        sql: 'SELECT id, title, payload, updated_at FROM bunny_proposals WHERE ' + matchWhere, args: matchArgs,
       });
       const row = rows[0];
-      return row ? json({ id: row.id, title: row.title, payload: JSON.parse(row.payload) }) : json({}, 404);
+      return row ? json({ id: row.id, title: row.title, payload: JSON.parse(row.payload), updated_at: row.updated_at }) : json({}, 404);
     },
   };
 }
