@@ -74,29 +74,46 @@ export async function provisionFirstAdmin(client, options, details) {
     tx.close();
   }
 }
+let startupPhase = 'ler os dados do console';
+function startupError(label) {
+  return Object.assign(new Error(label), { safeStartup: true });
+}
 async function start() {
-  const [raw, token, email, password] = (await readFile('/dev/stdin','utf8')).split('\n');
-  const url = new URL(raw);
+  const [raw = '', rawToken = '', rawEmail = '', password = ''] =
+    (await readFile('/dev/stdin','utf8')).replace(/\r\n/g, '\n').split('\n');
+  const token = rawToken.trim(), email = rawEmail.trim();
+  startupPhase = 'conferir o endereço';
+  let url;
+  try { url = new URL(raw.trim()); } catch { throw startupError('URL inválida. Copie só a URL de conexão.'); }
   if ((url.protocol !== 'libsql:' && url.protocol !== 'https:') || url.username || url.password || url.port || url.search || url.hash ||
       !/^[a-z0-9]{26}-propostas-novo\.lite\.bunnydb\.net$/i.test(url.hostname) || !['','/'].includes(url.pathname) || !/^[A-Za-z0-9._~-]+$/.test(token)) {
-    throw Error('Endereço ou credencial fora do formato permitido.');
-  }
-  if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password?.length < 12 || password?.length > 100)) {
-    throw Error('E-mail inválido ou senha fora do tamanho de 12 a 100 caracteres.');
+    throw startupError('A URL ou o formato do token não corresponde ao banco propostas-novo.');
   }
   const client = createClient({ url: 'https://' + url.hostname.toLowerCase(), authToken: token });
   const options = { client, origin, secret: randomBytes(32).toString('hex'), local: true };
   const service = makeService(options);
+  startupPhase = 'acessar o banco da Bunny';
   const { rows } = await client.execute("SELECT user_id FROM proposal_staff WHERE role = 'admin' AND active = 1 LIMIT 1");
   if (!rows.length) {
-    if (!email || !password) throw Error('Primeiro acesso requer e-mail e senha administrativa.');
+    console.log('Banco conectado. Ainda não há uma conta administrativa ativa.');
+    if (!email || !password) throw startupError('Primeiro acesso requer e-mail e senha administrativa.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw startupError('O e-mail informado não tem formato válido.');
+    if (password.length < 12 || password.length > 100) throw startupError('A senha escolhida precisa ter de 12 a 100 caracteres.');
+    startupPhase = 'criar a primeira conta administrativa';
     if (await provisionFirstAdmin(client, options, { name: 'Administração', email, password })) console.log('Primeira conta da equipe criada.');
   }
+  else console.log('Banco conectado. A conta administrativa existente não foi alterada.');
+  startupPhase = 'abrir a porta interna';
   const server = createInternalServer(service);
   server.on('error', () => { console.error('Não foi possível abrir a porta da área interna.'); client.close(); process.exitCode = 1; });
   server.listen(port, process.env.BUNNY_INTERNAL_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1', () => console.log('Área interna pronta em ' + origin + ' (apenas via túnel).'));
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => client.close()));
 }
 if (process.argv[1]?.endsWith('/internal-web.mjs')) {
-  start().catch(() => { console.error('Não foi possível iniciar a área interna. Confira URL, token e credenciais da primeira conta.'); process.exitCode = 1; });
+  start().catch((error) => {
+    const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,45}$/.test(error.code) ? ' (' + error.code + ')' : '';
+    const authCode = typeof error?.body?.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.body.code) ? ' (' + error.body.code + ')' : '';
+    console.error('Área interna não iniciada: ' + (error?.safeStartup ? error.message : startupPhase + code + authCode + '.'));
+    process.exitCode = 1;
+  });
 }
