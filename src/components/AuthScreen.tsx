@@ -8,6 +8,7 @@ import { useAccess } from "@/components/AccessProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AgencyLogo } from "@/components/AgencyLogo";
+import { bunnyNative, bunnySignIn, bunnySignOut } from "@/lib/bunny-native-access";
 
 export function SignOutButton({ compact = false }: { compact?: boolean }) {
   const queryClient = useQueryClient();
@@ -17,10 +18,16 @@ export function SignOutButton({ compact = false }: { compact?: boolean }) {
     setBusy(true);
     await queryClient.cancelQueries();
     queryClient.clear();
-    const { error } = await supabase.auth.signOut();
-    setSupabaseAccessCookie(null);
-    if (!error) await navigate({ to: "/auth", replace: true });
-    setBusy(false);
+    try {
+      if (bunnyNative) {
+        await bunnySignOut();
+        await navigate({ to: "/auth", replace: true });
+      } else {
+        const { error } = await supabase.auth.signOut();
+        setSupabaseAccessCookie(null);
+        if (!error) await navigate({ to: "/auth", replace: true });
+      }
+    } finally { setBusy(false); }
   }}><LogOut className="h-4 w-4" /><span>Sair</span></Button>;
 }
 
@@ -42,6 +49,11 @@ export function AuthScreen() {
   async function submit(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setMessage("");
     try {
+      if (bunnyNative) {
+        await bunnySignIn(email.trim(), password);
+        await navigate({ to: "/pacotes", replace: true });
+        return;
+      }
       if (forgot) {
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/reset-password` });
         if (error) throw error;
@@ -52,7 +64,7 @@ export function AuthScreen() {
         setSupabaseAccessCookie(data.session?.access_token);
         await navigate({ to: "/pacotes", replace: true });
       }
-    } catch { setMessage("Não foi possível concluir. Tente novamente em alguns instantes."); }
+    } catch (error) { setMessage(bunnyNative && error instanceof Error ? error.message : "Não foi possível concluir. Tente novamente em alguns instantes."); }
     finally { setBusy(false); }
   }
   return <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-foreground"><div className="w-full max-w-sm">
@@ -64,7 +76,7 @@ export function AuthScreen() {
       {!forgot && <label className="block text-sm font-medium">Senha<Input className="mt-2" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>}
       {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
       <Button disabled={busy} className="w-full">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : forgot ? <Mail className="h-4 w-4" /> : <LockKeyhole className="h-4 w-4" />}{forgot ? "Enviar link por e-mail" : "Entrar"}</Button>
-      <Button variant="ghost" className="w-full" type="button" onClick={() => { setForgot(!forgot); setMessage(""); }}>{forgot ? "Voltar para entrar" : "Esqueci minha senha"}</Button></form>
+      {!bunnyNative && <Button variant="ghost" className="w-full" type="button" onClick={() => { setForgot(!forgot); setMessage(""); }}>{forgot ? "Voltar para entrar" : "Esqueci minha senha"}</Button>}</form>
     </>}
   </div></main>;
 }

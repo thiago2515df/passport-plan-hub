@@ -4,11 +4,33 @@ import { useRouter } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { setSupabaseAccessCookie } from "@/integrations/supabase/auth-cookie";
 import { getAccessClient } from "@/lib/client-dashboard";
+import { bunnyIdentity, bunnyNative, type BunnyIdentity } from "@/lib/bunny-native-access";
 
 const AccessContext = createContext({ userId: "", loading: true, admin: false, allowed: false, name: "" });
 export const useAccess = () => useContext(AccessContext);
 
 export function AccessProvider({ children }: { children: ReactNode }) {
+  return bunnyNative ? <BunnyAccessProvider>{children}</BunnyAccessProvider> : <SupabaseAccessProvider>{children}</SupabaseAccessProvider>;
+}
+
+function BunnyAccessProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<{ identity: BunnyIdentity | null; loading: boolean }>({ identity: null, loading: true });
+  useEffect(() => {
+    let active = true, generation = 0;
+    const refresh = async () => {
+      const latest = ++generation;
+      const identity = await bunnyIdentity();
+      if (active && latest === generation) setState({ identity, loading: false });
+    };
+    window.addEventListener("bunny-identity-changed", refresh);
+    void refresh();
+    return () => { active = false; window.removeEventListener("bunny-identity-changed", refresh); };
+  }, []);
+  const who = state.identity;
+  return <AccessContext.Provider value={{ userId: who?.id ?? "", name: who?.name ?? "", admin: who?.role === "admin", allowed: !!who, loading: state.loading }}>{children}</AccessContext.Provider>;
+}
+
+function SupabaseAccessProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [identity, setIdentity] = useState({ id: "", loading: true });
   const access = useQuery({

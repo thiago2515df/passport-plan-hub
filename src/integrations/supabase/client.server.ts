@@ -2,6 +2,7 @@
 // Server-side Supabase client with service role key - bypasses RLS.
 // Use this for admin operations in server functions and server routes only.
 // For user-authenticated queries (with RLS), use the auth middleware instead.
+import { bunnyNative } from "@/lib/bunny-native-access";
 import { proposalStaging, rejectLiveStagingBackend } from "@/lib/proposal-environment";
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
@@ -31,6 +32,7 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 }
 
 function createSupabaseAdminClient() {
+  if (bunnyNative) throw new Error("Esta operação ainda não está ligada ao novo banco.");
   const SUPABASE_URL = process.env['SUPABASE_URL'];
   if (proposalStaging) {
     rejectLiveStagingBackend(SUPABASE_URL);

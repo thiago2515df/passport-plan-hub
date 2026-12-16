@@ -52,7 +52,7 @@ export function makeService({ client, origin, secret, provisioning = false, loca
     if (!session?.user?.id) return null;
     const { rows } = await client.execute({ sql: 'SELECT role FROM proposal_staff WHERE user_id = ? AND active = 1', args: [session.user.id] });
     const role = rows[0]?.role;
-    return role === 'admin' || role === 'seller' ? { id: session.user.id, role } : null;
+    return role === 'admin' || role === 'seller' ? { id: session.user.id, name: session.user.name, role } : null;
   };
   const blocked = () => json({ erro: 'Acesso não autorizado.' }, 403);
   return {
@@ -68,7 +68,7 @@ export function makeService({ client, origin, secret, provisioning = false, loca
       if (!pathname.startsWith('/api/propostas') && pathname !== '/api/equipe/eu') return json({}, 404);
       const who = await actor(request.headers);
       if (!who) return json({ erro: 'Entre com uma conta da equipe.' }, 401);
-      if (pathname === '/api/equipe/eu' && request.method === 'GET') return json({ role: who.role });
+      if (pathname === '/api/equipe/eu' && request.method === 'GET') return json({ id: who.id, name: who.name, role: who.role });
       if (pathname === '/api/propostas' && request.method === 'POST') {
         let input;
         try { input = await readJson(request); } catch { return json({ erro: 'Dados inválidos.' }, 400); }

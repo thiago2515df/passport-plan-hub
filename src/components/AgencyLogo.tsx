@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { bunnyNative } from "@/lib/bunny-native-access";
 import { getAgencyContact } from "@/lib/settings.functions";
 
 type Props = {
@@ -14,7 +15,7 @@ export function AgencyLogo({ className = "h-16 w-16", logoUrl, alt = "Excursão 
     queryKey: ["agency-brand"],
     queryFn: () => contact(),
     staleTime: 5 * 60_000,
-    enabled: !logoUrl,
+    enabled: !bunnyNative && !logoUrl,
     retry: false,
   });
 
