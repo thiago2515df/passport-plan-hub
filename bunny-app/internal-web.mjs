@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { createClient } from '@libsql/client';
 import { makeService } from './core.mjs';
+import { useOriginalUiPath, forwardOriginalUi } from './original-gateway.mjs';
 
 const port = 3818;
 export const origin = 'http://127.0.0.1:' + port;
@@ -11,7 +12,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
 ]);
-export function createInternalServer(service) {
+export function createInternalServer(service, { originalUi = false } = {}) {
   return createServer({ maxHeaderSize: 8192, requestTimeout: 30000 }, async (req, res) => {
     const finish = (status, data, mime = 'application/json') => {
       res.writeHead(status, { 'Content-Type': mime }); res.end(data);
@@ -24,7 +25,12 @@ export function createInternalServer(service) {
     if (req.headers.host !== '127.0.0.1:' + port || !req.url?.startsWith('/')) return finish(403, '{}');
     try {
       const path = new URL(origin + req.url).pathname;
-      if (req.method === 'GET' && assets.has(path)) {
+      if (originalUi && req.method === 'GET' && useOriginalUiPath(path)) {
+        const page = await forwardOriginalUi(req.url, req.method);
+        if (page.status >= 300 && page.status < 400) return finish(503, '{"erro":"A rota precisa de configuração."}');
+        return finish(page.status, Buffer.from(await page.arrayBuffer()), page.headers.get('content-type') || 'application/octet-stream');
+      }
+      if (!originalUi && req.method === 'GET' && assets.has(path)) {
         const [file, mime] = assets.get(path);
         return finish(200, await readFile(new URL('./web/' + file, import.meta.url)), mime);
       }
@@ -104,7 +110,7 @@ async function start() {
   }
   else console.log('Banco conectado. A conta administrativa existente não foi alterada.');
   startupPhase = 'abrir a porta interna';
-  const server = createInternalServer(service);
+  const server = createInternalServer(service, { originalUi: process.env.BUNNY_ORIGINAL_UI === "1" });
   server.on('error', () => { console.error('Não foi possível abrir a porta da área interna.'); client.close(); process.exitCode = 1; });
   server.listen(port, process.env.BUNNY_INTERNAL_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1', () => console.log('Área interna pronta em ' + origin + ' (apenas via túnel).'));
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => server.close(() => client.close()));
