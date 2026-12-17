@@ -17,6 +17,7 @@ const legSchema = z.object({
   stops: z.string().max(80),
   travelClass: z.string().max(50),
   fareCategory: z.string().max(80),
+  farePrice: z.number().nonnegative().nullable().optional(),
   baggage: z.object({
     personal: z.boolean().nullable(),
     carryOn: z.boolean().nullable(),
@@ -153,6 +154,7 @@ export const analyzeFlightImage = createServerFn({ method: "POST" })
         stops: toText(leg.stops, 80),
         travelClass: toText(leg.travelClass, 50),
         fareCategory: toText(leg.fareCategory, 80),
+        farePrice: toPrice(leg.farePrice),
         baggage: {
           personal: toBool(leg.baggage?.personal),
           carryOn: toBool(leg.baggage?.carryOn),
