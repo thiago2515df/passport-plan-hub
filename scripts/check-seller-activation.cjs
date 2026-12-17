@@ -12,8 +12,8 @@ const auth={
   inviteUserByEmail:async (email,a)=>(calls.push(['invite',email]),{data:{user:{id:'seller'}}}),
   deleteUser:async (id)=>(calls.push(['rollback',id]),{}),
 };
-const qs=(table)=>{const q={select:()=>q,eq:()=>q,single:async()=>({data:{id:'seller'}}),maybeSingle:async()=>({data:table==='profiles'?{active:profileActive}:{user_id:'seller'}}),update:(a)=>(calls.push(['dbUpdate',table,a]),q),insert:a=>(calls.push(['dbInsert',table,a]),Promise.resolve({})),upsert:a=>(calls.push(['dbUpsert',table,a]),Promise.resolve({}))};return q;};
-const sb={auth:{admin:auth},from:qs};
+const qs=(table)=>{const q={select:()=>q,eq:()=>q,single:async()=>({data:{id:'seller',active:profileActive}}),maybeSingle:async()=>({data:table==='profiles'?{active:profileActive}:{user_id:'seller'}}),update:(a)=>(calls.push(['dbUpdate',table,a]),q),insert:a=>(calls.push(['dbInsert',table,a]),Promise.resolve({})),upsert:a=>(calls.push(['dbUpsert',table,a]),Promise.resolve({}))};return q;};
+const sb={auth:{admin:auth},from:qs,rpc:async()=>({data:false})};
 let isAdmin=true,profileActive=false,role='seller';
 const ctx={supabase:{...sb,rpc:async(_,arg)=>({data:arg._role===role})},userId:'owner'};
 const localRequire=(name)=>{
@@ -27,7 +27,7 @@ const localRequire=(name)=>{
  return {};
 };
 const mod={exports:{}};new Function('require','module','exports',code)(localRequire,mod,mod.exports);
-const {createSeller,updateSeller,getAccess}=mod.exports;
+const {createSeller,updateSeller,activateSeller,getAccess}=mod.exports;
 const base={name:'Conta Teste',email:'TESTE@EXAMPLE.TEST',phone:'',permissions:{search_hotels:true,search_flights:true,create_proposals:true,manage_transport:true},commissions:{hotel:{kind:'percent',value:0},air:{kind:'percent',value:0},bus:{kind:'percent',value:0}}};
 (async()=>{
  await assert.rejects(createSeller({context:ctx,data:base}));
@@ -46,6 +46,11 @@ const base={name:'Conta Teste',email:'TESTE@EXAMPLE.TEST',phone:'',permissions:{
  const data={id:'10000000-0000-4000-8000-000000000002',name:base.name,phone:'',active:true,permissions:base.permissions};
  calls.length=0;await updateSeller({context:ctx,data});assert.deepEqual(calls.find(x=>x[0]==='authUpdate')[1],{ban_duration:'none',email_confirm:true});
  calls.length=0;await updateSeller({context:ctx,data:{...data,active:false}});assert.equal(calls[0][1].ban_duration,'876000h');
+ calls.length=0; profileActive=false; isAdmin=false;
+ await assert.rejects(activateSeller({context:ctx,data:{id:data.id}}),/admin only/); assert.equal(calls.length,0);
+ isAdmin=true; await activateSeller({context:ctx,data:{id:data.id}});
+ assert.deepEqual(calls.find(x=>x[0]==='authUpdate')[1],{ban_duration:'none',email_confirm:true});
+ assert.ok(calls.some(x=>x[0]==='dbUpdate'&&x[1]==='profiles'&&x[2].active===true));
  calls.length=0;await createSeller({context:ctx,data:{...base,active:true,redirectTo:'https://propostabsb.excursaobrasilia.com.br/reset-password'}});assert.equal(calls.filter(x=>x[0]==='invite').length,1);assert.equal(calls.filter(x=>x[0]==='create').length,0);
  console.log('PASS: admin-only, inactive by default, seller role, no plain-text DB writes, active/suspend, permissions, single invite, TS and TSX syntax.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
