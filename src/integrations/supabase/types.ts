@@ -310,6 +310,7 @@ export type Database = {
       }
       agency_contact: { Args: never; Returns: Json }
       has_role: { Args: { _role: string; _user_id: string }; Returns: boolean }
+      consume_seller_signup_slot: { Args: { _email: string }; Returns: boolean }
       maintain_proposal_retention: { Args: { _code?: string }; Returns: undefined }
       my_proposal_acceptances: { Args: never; Returns: Json }
       proposal_acceptance_status: { Args: { _code: string }; Returns: Json }
