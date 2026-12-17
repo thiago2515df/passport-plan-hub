@@ -12,7 +12,7 @@ const auth={
   inviteUserByEmail:async (email,a)=>(calls.push(['invite',email]),{data:{user:{id:'seller'}}}),
   deleteUser:async (id)=>(calls.push(['rollback',id]),{}),
 };
-const qs=(table)=>{const q={select:()=>q,eq:()=>q,single:async()=>({data:{id:'seller',active:profileActive}}),maybeSingle:async()=>({data:table==='profiles'?{active:profileActive}:{user_id:'seller'}}),update:(a)=>(calls.push(['dbUpdate',table,a]),q),insert:a=>(calls.push(['dbInsert',table,a]),Promise.resolve({})),upsert:a=>(calls.push(['dbUpsert',table,a]),Promise.resolve({}))};return q;};
+let targetAdmin=false; const qs=(table)=>{let selectedRole; const q={select:()=>q,eq:(column,value)=>{if(column==='role')selectedRole=value;return q;},single:async()=>({data:{id:'seller',active:profileActive}}),maybeSingle:async()=>({data:table==='profiles'?{active:profileActive}:selectedRole==='admin'&&!targetAdmin?null:{user_id:'seller'}}),update:(a)=>(calls.push(['dbUpdate',table,a]),q),insert:a=>(calls.push(['dbInsert',table,a]),Promise.resolve({})),upsert:a=>(calls.push(['dbUpsert',table,a]),Promise.resolve({}))};return q;};
 const sb={auth:{admin:auth},from:qs,rpc:async()=>({data:false})};
 let isAdmin=true,profileActive=false,role='seller';
 const ctx={supabase:{...sb,rpc:async(_,arg)=>({data:arg._role===role})},userId:'owner'};
@@ -48,7 +48,7 @@ const base={name:'Conta Teste',email:'TESTE@EXAMPLE.TEST',phone:'',permissions:{
  calls.length=0;await updateSeller({context:ctx,data:{...data,active:false}});assert.equal(calls[0][1].ban_duration,'876000h');
  calls.length=0; profileActive=false; isAdmin=false;
  await assert.rejects(activateSeller({context:ctx,data:{id:data.id}}),/admin only/); assert.equal(calls.length,0);
- isAdmin=true; await activateSeller({context:ctx,data:{id:data.id}});
+ isAdmin=true; targetAdmin=true; await assert.rejects(activateSeller({context:ctx,data:{id:data.id}}),/Somente cadastros/); assert.equal(calls.length,0); targetAdmin=false; await activateSeller({context:ctx,data:{id:data.id}});
  assert.deepEqual(calls.find(x=>x[0]==='authUpdate')[1],{ban_duration:'none',email_confirm:true});
  assert.ok(calls.some(x=>x[0]==='dbUpdate'&&x[1]==='profiles'&&x[2].active===true));
  calls.length=0;await createSeller({context:ctx,data:{...base,active:true,redirectTo:'https://propostabsb.excursaobrasilia.com.br/reset-password'}});assert.equal(calls.filter(x=>x[0]==='invite').length,1);assert.equal(calls.filter(x=>x[0]==='create').length,0);
