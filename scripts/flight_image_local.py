@@ -356,7 +356,11 @@ def text_fields(text):
         return only(re.findall(r"(?m)^\s*(?:" + label + r")\s*[:–-]?\s*([A-Z]{3})\b", text))
     def clock(label):
         return only(re.findall(r"(?m)^\s*(?:" + label + r")\s*[:–-]?\s*(" + TIME + r")", text))
-    number = only(f"{code} {digits}" for code, digits in re.findall(FLIGHT_MARKER, text))
+    # Search placeholders, prior-import notices and example numbers are
+    # browser UI, not evidence printed on a flight card.
+    flight_lines = [line for line in text.splitlines()
+                    if not re.search(r"\b(?:EX\s*[.:]|EXEMPLO\b|ADICIONAR\s*POR\s*IMAGEM\b)|AEROPORTO,\s*CIDADE,\s*COMPANHIA", line)]
+    number = only(f"{code} {digits}" for code, digits in re.findall(FLIGHT_MARKER, "\n".join(flight_lines)))
     separate_duration = only(re.findall(r"(?m)^\s*(" + DURATION_FIELD + r")\s*$", text))
     printed_duration = only(re.findall(r"\b(?:DURACAO|TEMPO DE VOO)\s*[:–-]?\s*(" + DURATION_FIELD + ")", text))
     status = printed_status(text)
@@ -482,6 +486,104 @@ def flexible_read(text, words=()):
     return generic_result(flights,text)
 
 
+def operator_card_read(image, words):
+    """Read one compact card per visible, dated route header using coordinates.
+
+    Operator cards put route/date above the clocks. Their duration is another
+    clock centered on the row, and "+1" is a count, not part of a flight ID.
+    A fare beside its category is not the total for a party or for a round trip.
+    """
+    heads = sorted((w for w in words if w[0] in ("IDA", "VOLTA")), key=lambda w:w[2])
+    if not 1 <= len(heads) <= 2 or len({w[0] for w in heads}) != len(heads):
+        return None
+    scale = ocr_scale(image)
+    legs = []
+    for i, heading in enumerate(heads):
+        _, hx, hy, _, hh = heading
+        end = heads[i+1][2] if i+1 < len(heads) else float("inf")
+        region = [w for w in words if hy - hh <= w[2] < end]
+        airports = sorted((w for w in region if w[0] in COMMON_AIRPORTS
+                           and w[1] > hx and abs(w[2]-hy) <= hh * .8), key=lambda w:w[1])
+        if len(airports) != 2 or airports[0][0] == airports[1][0]:
+            continue
+        left, right = airports
+        date_tokens = sorted((w for w in region if w[1] < left[1] - left[3] / 2
+                              and hh * .8 < w[2] - hy < hh * 3.4), key=lambda w:w[1])
+        day = visible_date(" ".join(w[0] for w in date_tokens))
+        if not day:
+            continue
+        clocks = [w for w in region if re.fullmatch(TIME, w[0]) and
+                  3*hh < w[2]-hy < 18*hh and abs(w[1]-left[1]) < 4*hh]
+        pairs = [(a,b) for a in clocks for b in region if re.fullmatch(TIME,b[0])
+                 and 8*hh < b[1]-a[1] < 38*hh and abs(a[2]-b[2]) <= .55*hh]
+        if len(pairs) != 1:
+            continue
+        dep, arr = pairs[0]
+        mid = (dep[1]+arr[1])/2
+        center = [w for w in region if dep[1] < w[1] < arr[1]
+                  and .6*hh < dep[2]-w[2] < 3*hh]
+        status = printed_status(" ".join(w[0] for w in sorted(center, key=lambda w:w[1])))
+        durations = [w[0] for w in region if re.fullmatch(TIME,w[0]) and
+                     abs(w[1]-mid) <= (arr[1]-dep[1])*.24 and .65*hh < w[2]-dep[2] < 2.6*hh]
+        duration = itinerary_time(only(durations) or "")
+        # Crop the physical flight-number field to keep nearby UI examples and
+        # the trailing "+1" out of the full-page OCR's alphanumeric guesses.
+        edge = dep[1] - dep[3]/2
+        if edge <= 3*hh:
+            continue
+        box = (max(0, round((edge - 12*hh - 12)/scale)),
+               max(0, round((dep[2] - 1.55*hh - 12)/scale)),
+               min(image.width, round((edge - .28*hh - 12)/scale)),
+               min(image.height, round((dep[2] + 1.45*hh - 12)/scale)))
+        if box[0] >= box[2] or box[1] >= box[3]:
+            continue
+        crop = image.crop(box)
+        try:
+            # A second narrow view excludes the badge if it interferes with
+            # segmentation. Conflicting correctly formatted reads stay blank.
+            alt_left = max(0, round((edge - 9.65*hh - 12)/scale))
+            narrow = image.crop((min(alt_left,box[2]-1),box[1],box[2],box[3]))
+            printed = []
+            for crop_view in (crop, narrow):
+                line = ocr(crop_view, 7).strip()
+                # Require a separator before any expanded-route badge; an
+                # OCR-fused 5–6 digit run isn't a flight identifier here.
+                for prefix,num in re.findall(r"(?<![A-Z0-9])(G3)\s*[-– ]\s*(\d{3,4})(?=\s*(?:\+\s*\d?|$))",line):
+                    printed.append(f"{prefix} {num}")
+            number = only(printed)
+        except (subprocess.SubprocessError, OSError):
+            number = None
+        if not number:
+            continue
+        label_words = [w for w in region if w[1] > arr[1] and
+                       abs(w[2]-dep[2]) < 3*hh and w[2] < dep[2]]
+        has_fare_label = any(w[0] == "OPERADORA" for w in label_words)
+        prices = []
+        if has_fare_label:
+            for currency in region:
+                if currency[0] not in ("BRL", "R$") or currency[1] <= arr[1] or abs(currency[2]-dep[2]) > 2.5*hh:
+                    continue
+                amounts = [w[0] for w in region if 0 < w[1]-currency[1] < 6*hh
+                           and abs(w[2]-currency[2]) <= .55*hh
+                           and re.fullmatch(r"(?:\d{1,7}|\d{1,3}(?:\.\d{3})+),\d{2}|\d{1,7}\.\d{2}",w[0])]
+                for value in amounts:
+                    prices.append(float(value.replace(".","").replace(",",".") if "," in value else value))
+        leg = generic_leg("out" if heading[0]=="IDA" else "back", "GOL Linhas Aéreas",
+                          number, left[0], right[0], dep[0], arr[0], day,
+                          duration=duration, stops=status)
+        leg["farePrice"] = only(prices)
+        if any(w[0] in ("ECONOMICA", "ECONÔMICA") for w in region if w[1] > arr[1]):
+            leg["travelClass"] = "Econômica"
+        if has_fare_label and any(w[0] == "LIGHT" for w in label_words):
+            leg["fareCategory"] = "Light"
+        legs.append(leg)
+    if not legs or len(legs) != len(heads):
+        return None
+    return {"legs":legs,"totalPrice":None,"perPersonPrice":None,
+            "currency":"BRL" if any(l["farePrice"] is not None for l in legs) else None,
+            "confidence":.65,"notes":["Confira o itinerário e a tarifa do cartão; não é o total da viagem. Detalhes de trechos não visíveis não foram preenchidos."]}
+
+
 def reconcile(primary, extra):
     """Fill holes only when the same flight is identified, never overwrite."""
     if not primary or not extra:
@@ -582,6 +684,19 @@ def parse(image):
         except (subprocess.SubprocessError,OSError):
             return ""
     block, sparse = attempt(6), attempt(11)
+    if re.search(r"\bLEITURA\s*LOCAL\s+CONCLUIDA\b", block+"\n"+sparse):
+        return None
+    # First use the distinct compact-operator geometry only when its route
+    # heading and carrier evidence are visible. Other templates stay on the
+    # existing LATAM/Azul/reservation readers.
+    positions = None
+    if (re.search(r"(?m)^\s*(?:=\s*)?(IDA|VOLTA)\b",block+"\n"+sparse)
+            and re.search(r"\b(?:OPERADORA|PARADAS?)\b",block+"\n"+sparse)
+            and re.search(r"\b(?:G3|63)\s*-",block+"\n"+sparse)):
+        positions = read_words(attempt(11, tsv=True))
+        compact = operator_card_read(image,positions)
+        if compact:
+            return compact
     primary = generic_read(block,sparse) or generic_read(sparse)
     if not primary:
         primary = reservation_rows(block,sparse)
@@ -596,7 +711,7 @@ def parse(image):
     # TSV uses a different, sparse pass and keeps physical positions that plain
     # OCR discards in cards spread across the screen. Do not spend this pass
     # on known complete layouts.
-    positions = read_words(attempt(11, tsv=True))
+    positions = positions if positions is not None else read_words(attempt(11, tsv=True))
     return reconcile(primary, flexible_read(block,positions) or extra or flexible_read(sparse))
 
 if __name__ == "__main__":
