@@ -142,5 +142,31 @@ class FlexibleFlightParserTests(unittest.TestCase):
         self.assertIsNone(second["airline"])
 
 
+    def test_operator_card_reads_only_the_printed_flight_and_fare(self):
+        from unittest.mock import patch
+        from PIL import Image
+        from flight_image_local import operator_card_read
+        words = [
+            ("IDA",216,86,58,28),("BSB",665,86,66,29),("NVT",1581,86,69,28),
+            ("SEG",213,156,54,28),("18",269,148,37,25),("OUT",322,149,50,24),("2027",395,148,77,25),
+            ("1",917,318,10,24),("PARADA",991,318,104,27),("LIGHT",1757,326,97,29),
+            ("OPERADORA",1928,330,173,37),("04:30",636,359,120,34),("09:25",1375,359,118,34),
+            ("04:55",976,394,86,26),("BRL",1741,386,64,28),("491.56",1842,386,118,29),
+            ("ECONOMICA",2407,399,166,28),("G3",120,33,20,20),("1682",140,33,50,20),
+        ]
+        with patch("flight_image_local.ocr", return_value="G3 - 1830 +1"):
+            result = operator_card_read(Image.new("RGB", (924,167),"white"),words)
+        leg, = result["legs"]
+        self.assertEqual({k:leg[k] for k in ("direction","airline","flightNumber","departureDate","from","to","departure","arrival","stops","farePrice")}, {
+            "direction":"out","airline":"GOL Linhas Aéreas","flightNumber":"G3 1830","departureDate":"2027-10-18",
+            "from":"BSB","to":"NVT","departure":"04:30","arrival":"09:25","stops":"1 parada","farePrice":491.56})
+        self.assertIsNone(leg["arrivalDate"])
+        self.assertIsNone(result["totalPrice"])
+
+    def test_search_example_is_not_a_flight_number(self):
+        from flight_image_local import text_fields
+        self.assertIsNone(text_fields("BUSCAR VOO (EX.: G3 1682)\nORIGEM: BSB\nDESTINO: NVT")["flightNumber"])
+
+
 if __name__ == "__main__":
     unittest.main()
