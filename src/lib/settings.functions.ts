@@ -107,9 +107,9 @@ export const updateSeller = createServerFn({ method: "POST" }).middleware([requi
   .handler(async ({ context, data }) => {
     const { assertAdmin } = await import("./access.server");
     await assertAdmin(context.supabase, context.userId);
-    const { data: targetAdmin } = await context.supabase.rpc("has_role", { _user_id: data.id, _role: "admin" });
-    if (targetAdmin || data.id === context.userId) throw new Error("Este cadastro é de administrador e não pode ser alterado aqui.");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: targetAdmin, error: roleError } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "admin").maybeSingle();
+    if (roleError || targetAdmin || data.id === context.userId) throw new Error("Este cadastro é de administrador e não pode ser alterado aqui.");
     const { data: target } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "seller").maybeSingle();
     if (!target) throw new Error("Vendedor não encontrado.");
     const { data: account, error: lookupError } = await supabaseAdmin.auth.admin.getUserById(data.id);
@@ -146,7 +146,7 @@ export const activateSeller = createServerFn({ method: "POST" }).middleware([req
     const { assertAdmin } = await import("./access.server");
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: targetAdmin, error: roleError } = await supabaseAdmin.rpc("has_role", { _user_id: data.id, _role: "admin" });
+    const { data: targetAdmin, error: roleError } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "admin").maybeSingle();
     if (roleError || targetAdmin || data.id === context.userId) throw new Error("Somente cadastros de vendedores podem ser ativados aqui.");
     const { data: target } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "seller").maybeSingle();
     if (!target) throw new Error("Vendedor não encontrado.");
