@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ManagementNav } from "@/components/ManagementNav";
 import { useAccess } from "@/components/AccessProvider";
-import { createSeller, deleteSeller, saveSettings, updateSeller } from "@/lib/settings.functions";
+import { activateSeller, createSeller, deleteSeller, saveSettings, updateSeller } from "@/lib/settings.functions";
 import { getSettingsClient } from "@/lib/client-dashboard";
 import { decodeProposal } from "@/lib/hotels";
 import { COMMISSION_MIGRATION_REQUIRED, COMMISSION_UNAVAILABLE } from "@/lib/commission-rules";
@@ -33,6 +33,7 @@ function SettingsPage() {
   const access = useAccess();
   const queryClient = useQueryClient();
   const create = useServerFn(createSeller);
+  const activate = useServerFn(activateSeller);
   const update = useServerFn(updateSeller);
   const remove = useServerFn(deleteSeller);
   const save = useServerFn(saveSettings);
@@ -113,7 +114,12 @@ function SettingsPage() {
         <Input aria-label="Buscar vendedor" placeholder="Buscar por nome ou e-mail" value={query} onChange={e => setQuery(e.target.value)} className="mb-4 max-w-sm" />
 
         {data.data && team.length === 0 && <div className="border-y border-border py-12 text-center"><Users className="mx-auto mb-3 h-8 w-8 text-muted-foreground" /><h3 className="font-semibold">Nenhum vendedor cadastrado</h3></div>}
-        <div className="divide-y divide-border">{team.filter(p => `${p.name} ${p.email}`.toLowerCase().includes(query.toLowerCase())).map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div><p className="font-semibold">{p.name || "Vendedor"}{p.id === access.userId && <span className="ml-2 inline-flex items-center gap-1 text-xs font-medium text-primary"><ShieldCheck className="h-3 w-3" />Administrador</span>}</p><p className="text-sm text-muted-foreground break-all">{p.email} · {p.phone || "Sem telefone"}</p><p className="mt-1 text-xs text-muted-foreground">{data.data?.proposals.filter(x => x.owner_id === p.id).length ?? 0} propostas</p></div><div className="flex flex-wrap items-center gap-3"><span className="text-xs text-muted-foreground">{data.data?.commissions.some(c => c.user_id === p.id && c.configured_at) ? "Comissões confirmadas" : "Comissões pendentes · pesquisas bloqueadas"}</span><span className={p.active ? "text-sm text-primary" : "text-sm text-muted-foreground"}>{p.active ? "Ativo" : "Suspenso"}</span><Button variant="outline" onClick={() => { const r = data.data?.rights.find(x => x.user_id === p.id); setForm({ ...initial, id: p.id, name: p.name, email: p.email, phone: p.phone, password: "", active: p.active, permissions: r ? { search_hotels: r.search_hotels, search_flights: r.search_flights, create_proposals: r.create_proposals, manage_transport: r.manage_transport } : initial.permissions }); setEditing(true); }}><Pencil className="h-4 w-4" />Gerenciar</Button></div></div>)}</div>
+        <div className="divide-y divide-border">{team.filter(p => `${p.name} ${p.email}`.toLowerCase().includes(query.toLowerCase())).map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div><p className="font-semibold">{p.name || "Vendedor"}{p.id === access.userId && <span className="ml-2 inline-flex items-center gap-1 text-xs font-medium text-primary"><ShieldCheck className="h-3 w-3" />Administrador</span>}</p><p className="text-sm text-muted-foreground break-all">{p.email} · {p.phone || "Sem telefone"}</p><p className="mt-1 text-xs text-muted-foreground">{data.data?.proposals.filter(x => x.owner_id === p.id).length ?? 0} propostas</p></div><div className="flex flex-wrap items-center gap-3"><span className="text-xs text-muted-foreground">{data.data?.commissions.some(c => c.user_id === p.id && c.configured_at) ? "Comissões confirmadas" : "Comissões pendentes · pesquisas bloqueadas"}</span><span className={p.active ? "text-sm text-primary" : "text-sm text-muted-foreground"}>{p.active ? "Ativo" : "Suspenso"}</span>{!p.active && p.id !== access.userId && <Button disabled={busy} onClick={async () => {
+          setBusy(true); setMessage("");
+          try { await activate({ data: { id: p.id } }); setMessage("Vendedor ativado. Ele já pode entrar."); await data.refetch(); }
+          catch (error) { setMessage(error instanceof Error ? error.message : "Não foi possível ativar o vendedor."); }
+          finally { setBusy(false); }
+        }}>Ativar vendedor</Button>}<Button variant="outline" onClick={() => { const r = data.data?.rights.find(x => x.user_id === p.id); setForm({ ...initial, id: p.id, name: p.name, email: p.email, phone: p.phone, password: "", active: p.active, permissions: r ? { search_hotels: r.search_hotels, search_flights: r.search_flights, create_proposals: r.create_proposals, manage_transport: r.manage_transport } : initial.permissions }); setEditing(true); }}><Pencil className="h-4 w-4" />Gerenciar</Button></div></div>)}</div>
       </section>}
       {tab === "agency" && <section className="max-w-xl">
         <h2 className="mb-6 text-xl font-semibold">Dados da agência</h2>
