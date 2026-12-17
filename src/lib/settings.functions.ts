@@ -140,6 +140,95 @@ export const updateSeller = createServerFn({ method: "POST" }).middleware([requi
     return { ok: true };
   });
 
+
+const publicSellerInfo = z.object({
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().max(30),
+});
+
+const signupInput = z.object({
+  email: z.string().trim().toLowerCase().email().max(200),
+  password: z.string().min(12).max(72).refine(value => new TextEncoder().encode(value).length <= 72, "A senha é longa demais."),
+  name: z.string().trim().min(2).max(100),
+  phone: z.string().trim().max(30),
+  website: z.string().max(200).optional(),
+});
+
+export const requestSellerAccount = createServerFn({ method: "POST" })
+  .inputValidator(d => signupInput.parse(d))
+  .handler(async ({ data }) => {
+    if (data.website) return { accepted: true };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: quota, error: quotaError } = await supabaseAdmin.rpc("consume_seller_signup_slot", { _email: data.email });
+    if (quotaError || !quota) throw new Error("Não foi possível enviar o cadastro agora. Tente novamente mais tarde.");
+    const { error } = await supabaseAdmin.auth.admin.createUser({
+      email: data.email, password: data.password, email_confirm: false,
+      user_metadata: { name: data.name, phone: data.phone },
+      app_metadata: { seller_request: true },
+    });
+    // Keep duplicate contacts indistinguishable from newly received requests.
+    if (error && !["email_exists", "user_already_exists"].includes(error.code ?? ""))
+      throw new Error("Não foi possível enviar o cadastro. Verifique se a senha atende aos requisitos e tente novamente.");
+    return { accepted: true };
+  });
+
+export const getSellerRequests = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { assertAdmin } = await import("./access.server");
+    await assertAdmin(context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const requests: Array<{ id: string; email: string; name: string; phone: string }> = [];
+    let truncated = false;
+    for (let page = 1; page <= 20; page++) {
+      const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 100 });
+      if (error) throw new Error("Não foi possível carregar os pedidos de cadastro.");
+      const candidates = data.users.flatMap(user => {
+        const info = publicSellerInfo.safeParse(user.user_metadata);
+        return user.email && user.app_metadata?.seller_request === true && info.success ? [{ id: user.id, email: user.email, name: info.data.name, phone: info.data.phone }] : [];
+      });
+      if (candidates.length) {
+        const { data: roles, error: roleError } = await supabaseAdmin.from("user_roles").select("user_id").in("user_id", candidates.map(user => user.id));
+        if (roleError) throw new Error("Não foi possível verificar os pedidos de cadastro.");
+        const granted = new Set((roles ?? []).map(row => row.user_id));
+        requests.push(...candidates.filter(user => !granted.has(user.id)));
+      }
+      if (data.users.length < 100 || !data.nextPage) break;
+      if (page === 20) truncated = true;
+    }
+    return { requests, truncated };
+  });
+
+export const approveSellerRequest = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator(d => z.object({ id: z.string().uuid(), permissions, commissions: commissionsSchema }).parse(d))
+  .handler(async ({ context, data }) => {
+    const { assertAdmin } = await import("./access.server");
+    await assertAdmin(context.supabase, context.userId);
+    const { readCommissionSettings } = await import("./commissions.server");
+    const commissionStorage = await readCommissionSettings(context.supabase, context.userId);
+    if (commissionStorage.issue === "migration_required") throw new Error(COMMISSION_MIGRATION_REQUIRED);
+    if (commissionStorage.issue === "unavailable") throw new Error(COMMISSION_UNAVAILABLE);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: account, error: accountError } = await supabaseAdmin.auth.admin.getUserById(data.id);
+    const info = publicSellerInfo.safeParse(account?.user?.user_metadata);
+    if (accountError || !account?.user?.email || account.user.app_metadata?.seller_request !== true || !info.success || data.id === context.userId)
+      throw new Error("Pedido de cadastro não encontrado.");
+    const { data: roles, error: roleError } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", data.id);
+    if (roleError || !roles || roles.length) throw new Error("Este pedido já foi tratado ou pertence a uma conta existente.");
+    const { error: p } = await supabaseAdmin.from("profiles").update({ email: account.user.email, name: info.data.name, phone: info.data.phone, active: true }).eq("id", data.id).select("id").single();
+    if (p) throw new Error("Não foi possível liberar o cadastro. O acesso segue bloqueado.");
+    const { error: permissionsError } = await supabaseAdmin.from("seller_permissions").upsert({ user_id: data.id, ...data.permissions });
+    if (permissionsError) throw new Error("Não foi possível gravar as permissões. O acesso segue bloqueado.");
+    const { error: commissionsError } = await context.supabase.from("seller_commissions").upsert({ user_id: data.id, hotel_kind: data.commissions.hotel.kind, hotel_value: data.commissions.hotel.value, air_kind: data.commissions.air.kind, air_value: data.commissions.air.value, bus_kind: data.commissions.bus.kind, bus_value: data.commissions.bus.value });
+    if (commissionsError) throw new Error("Não foi possível gravar as comissões. O acesso segue bloqueado.");
+    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(data.id, { email_confirm: true });
+    if (authError) throw new Error("Não foi possível validar o login. O acesso segue bloqueado.");
+    // The role is the last write; unapproved or partially saved profiles cannot enter.
+    const { error: grantError } = await supabaseAdmin.from("user_roles").insert({ user_id: data.id, role: "seller" });
+    if (grantError) throw new Error("Não foi possível conceder o acesso. Confira a lista e tente novamente.");
+    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: data.id, action: "Pedido de cadastro de vendedor aprovado" });
+    return { ok: true };
+  });
+
 export const activateSeller = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator(d => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
