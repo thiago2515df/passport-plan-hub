@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import type { FlightImageAiExtraction } from "./flight-image-ai.server";
 
-type LocalLeg = FlightImageAiExtraction["legs"][number] & { journeyDuration?: string | null };
+type LocalLeg = FlightImageAiExtraction["legs"][number] & { journeyDuration?: string | null; farePrice?: number | null };
 type LocalExtraction = Omit<FlightImageAiExtraction, "legs"> & { legs: LocalLeg[] };
 
 let active = 0;
