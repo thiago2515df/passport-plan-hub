@@ -6,7 +6,7 @@ import { acceptanceSchema } from "@/lib/proposal-acceptance";
 import { paymentRulesSchema, DEFAULT_PAYMENT_RULES } from "@/lib/payment-rules";
 
 const permissions = z.object({ search_hotels: z.boolean(), search_flights: z.boolean(), create_proposals: z.boolean(), manage_transport: z.boolean() });
-const seller = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30), email: z.string().email().max(200), permissions });
+const seller = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(30), email: z.string().trim().toLowerCase().email().max(200), permissions });
 const setupRedirect = z.string().url().refine(value => {
   const url = new URL(value);
   return url.pathname === "/reset-password" && !url.search && !url.hash && ["https://propostabsb.excursaobrasilia.com.br", "https://passport-plan-hub.lovable.app", "https://id-preview--ddd66a00-5f11-4b98-aeb8-15d4f4b34f1b.lovable.app", "http://localhost:8080"].includes(url.origin);
@@ -36,7 +36,7 @@ export const getAccess = createServerFn({ method: "GET" }).middleware([requireSu
   const { data: profile } = await context.supabase.from("profiles").select("id,name,phone,email,active").eq("id", context.userId).maybeSingle();
   const { data: admin } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
   const { data: allowed } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "seller" });
-  return { profile, admin: !!admin, allowed: !!(admin || allowed) };
+  return { profile, admin: !!admin, allowed: !!(admin || (allowed && profile?.active === true)) };
 });
 
 export const getSettings = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
@@ -66,7 +66,11 @@ export const getSettings = createServerFn({ method: "GET" }).middleware([require
 const password = z.string().min(8, "A senha precisa ter pelo menos 8 caracteres.").max(72).optional().or(z.literal("").transform(() => undefined));
 
 export const createSeller = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator(d => seller.extend({ redirectTo: setupRedirect, password, commissions: commissionsSchema }).parse(d))
+  .inputValidator(d => seller.extend({
+    redirectTo: setupRedirect.optional(), password, active: z.boolean().default(false), commissions: commissionsSchema,
+  }).refine(data => !!data.password || (data.active && !!data.redirectTo), {
+    message: "Defina uma senha para cadastrar o vendedor sem liberar o acesso.",
+  }).parse(d))
   .handler(async ({ context, data }) => {
     const { assertAdmin } = await import("./access.server");
     await assertAdmin(context.supabase, context.userId);
@@ -75,22 +79,27 @@ export const createSeller = createServerFn({ method: "POST" }).middleware([requi
     if (commissionStorage.issue === "migration_required") throw new Error(COMMISSION_MIGRATION_REQUIRED);
     if (commissionStorage.issue === "unavailable") throw new Error(COMMISSION_UNAVAILABLE);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: created, error } = await supabaseAdmin.auth.admin.createUser(data.password ? { email: data.email, password: data.password, email_confirm: true } : { email: data.email, email_confirm: false });
-    if (error || !created.user) throw new Error("Não foi possível criar a conta. Verifique se o e-mail já está cadastrado.");
+    const { data: created, error } = data.password
+      ? await supabaseAdmin.auth.admin.createUser({ email: data.email, password: data.password, email_confirm: data.active, app_metadata: { seller_manual_password: true } })
+      : await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, { redirectTo: data.redirectTo });
+    if (error || !created?.user) throw new Error("Não foi possível criar a conta. Verifique se o e-mail já está cadastrado ou tente uma senha mais forte.");
     const id = created.user.id;
+    if (!data.active) {
+      const { error: banError } = await supabaseAdmin.auth.admin.updateUserById(id, { ban_duration: "876000h" });
+      if (banError) {
+        await supabaseAdmin.auth.admin.deleteUser(id);
+        throw new Error("Não foi possível cadastrar o vendedor com o acesso desativado.");
+      }
+    }
     const results = await Promise.all([
-      supabaseAdmin.from("profiles").update({ name: data.name, phone: data.phone, active: true }).eq("id", id),
+      supabaseAdmin.from("profiles").update({ name: data.name, phone: data.phone, active: data.active }).eq("id", id).select("id").single(),
       supabaseAdmin.from("user_roles").insert({ user_id: id, role: "seller" }),
       supabaseAdmin.from("seller_permissions").insert({ user_id: id, ...data.permissions }),
       context.supabase.from("seller_commissions").insert({ user_id: id, hotel_kind: data.commissions.hotel.kind, hotel_value: data.commissions.hotel.value, air_kind: data.commissions.air.kind, air_value: data.commissions.air.value, bus_kind: data.commissions.bus.kind, bus_value: data.commissions.bus.value }),
     ]);
     if (results.some(r => r.error)) { await supabaseAdmin.auth.admin.deleteUser(id); throw new Error("Não foi possível salvar o vendedor."); }
-    if (!data.password) {
-      const { error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email, { redirectTo: data.redirectTo });
-      if (inviteError) { await supabaseAdmin.auth.admin.deleteUser(id); throw new Error("Não foi possível enviar o convite. Tente criar a conta novamente."); }
-    }
-    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: id, action: data.password ? "Vendedor criado com senha definida pelo administrador" : "Vendedor criado" });
-    return { id, invited: !data.password };
+    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: id, action: !data.active ? "Vendedor criado com acesso desativado" : data.password ? "Vendedor criado com acesso ativo" : "Vendedor convidado" });
+    return { id, invited: !data.password, active: data.active };
   });
 
 export const updateSeller = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
@@ -103,14 +112,31 @@ export const updateSeller = createServerFn({ method: "POST" }).middleware([requi
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: target } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "seller").maybeSingle();
     if (!target) throw new Error("Vendedor não encontrado.");
-    if (data.password) {
-      const { error: pw } = await supabaseAdmin.auth.admin.updateUserById(data.id, { password: data.password, email_confirm: true });
-      if (pw) throw new Error("Não foi possível definir a senha. Tente uma senha mais forte.");
+    const { data: account, error: lookupError } = await supabaseAdmin.auth.admin.getUserById(data.id);
+    if (lookupError || !account?.user) throw new Error("Não foi possível localizar a conta de acesso do vendedor.");
+    if (!data.active) {
+      const { error: suspensionError } = await supabaseAdmin.auth.admin.updateUserById(data.id, {
+        ban_duration: "876000h",
+        ...(data.password ? { password: data.password, app_metadata: { seller_manual_password: true } } : {}),
+      });
+      if (suspensionError) throw new Error("Não foi possível suspender o acesso ou alterar a senha.");
     }
-    const { error: p } = await supabaseAdmin.from("profiles").update({ name: data.name, phone: data.phone, active: data.active }).eq("id", data.id);
     const { error: r } = await supabaseAdmin.from("seller_permissions").upsert({ user_id: data.id, ...data.permissions });
-    if (p || r) throw new Error("Não foi possível atualizar o vendedor.");
-    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: data.id, action: data.password ? "Senha definida e acesso liberado pelo administrador" : data.active ? "Cadastro e permissões atualizados" : "Acesso suspenso" });
+    if (r) throw new Error("Não foi possível atualizar as permissões do vendedor.");
+    const { error: p } = await supabaseAdmin.from("profiles").update({ name: data.name, phone: data.phone, active: data.active }).eq("id", data.id);
+    if (p) throw new Error("Não foi possível atualizar o cadastro do vendedor.");
+    if (data.active) {
+      const { error: activationError } = await supabaseAdmin.auth.admin.updateUserById(data.id, {
+        ban_duration: "none",
+        // Manual accounts have a password even when their email was not confirmed at creation.
+        ...(data.password ? { password: data.password, email_confirm: true, app_metadata: { seller_manual_password: true } } : account.user.app_metadata?.seller_manual_password === true ? { email_confirm: true } : {}),
+      });
+      if (activationError) {
+        if (account.user.banned_until) await supabaseAdmin.from("profiles").update({ active: false }).eq("id", data.id);
+        throw new Error("Não foi possível liberar o acesso ou alterar a senha.");
+      }
+    }
+    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: data.id, action: data.active ? "Cadastro e acesso ativo atualizados" : "Acesso suspenso" });
     return { ok: true };
   });
 
