@@ -221,8 +221,8 @@ describe("settings and proposal reads during commission schema upgrades", () => 
           name: "Nova vendedora",
           email: "nova@example.test",
           phone: "",
-          password: "",
-          redirectTo: "https://propostabsb.excursaobrasilia.com.br/reset-password",
+          password: "Senha-ficticia-de-teste-2026",
+          active: false,
           permissions: {
             search_hotels: true,
             search_flights: true,
