@@ -140,6 +140,37 @@ export const updateSeller = createServerFn({ method: "POST" }).middleware([requi
     return { ok: true };
   });
 
+export const activateSeller = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
+  .inputValidator(d => z.object({ id: z.string().uuid() }).parse(d))
+  .handler(async ({ context, data }) => {
+    const { assertAdmin } = await import("./access.server");
+    await assertAdmin(context.supabase, context.userId);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: targetAdmin, error: roleError } = await supabaseAdmin.rpc("has_role", { _user_id: data.id, _role: "admin" });
+    if (roleError || targetAdmin || data.id === context.userId) throw new Error("Somente cadastros de vendedores podem ser ativados aqui.");
+    const { data: target } = await supabaseAdmin.from("user_roles").select("user_id").eq("user_id", data.id).eq("role", "seller").maybeSingle();
+    if (!target) throw new Error("Vendedor não encontrado.");
+    const { data: account, error: lookupError } = await supabaseAdmin.auth.admin.getUserById(data.id);
+    if (lookupError || !account?.user) throw new Error("Não foi possível localizar a conta de acesso do vendedor.");
+    if (!account.user.email_confirmed_at && account.user.app_metadata?.seller_manual_password !== true) {
+      throw new Error("O vendedor precisa aceitar o convite ou ter uma senha definida antes de ativar.");
+    }
+    const { data: profile, error: profileError } = await supabaseAdmin.from("profiles").select("active").eq("id", data.id).single();
+    if (profileError || !profile) throw new Error("Cadastro de vendedor não encontrado.");
+    const { error: enableError } = await supabaseAdmin.from("profiles").update({ active: true }).eq("id", data.id);
+    if (enableError) throw new Error("Não foi possível ativar o cadastro do vendedor.");
+    const { error: authError } = await supabaseAdmin.auth.admin.updateUserById(data.id, {
+      ban_duration: "none",
+      ...(account.user.app_metadata?.seller_manual_password === true ? { email_confirm: true } : {}),
+    });
+    if (authError) {
+      if (!profile.active) await supabaseAdmin.from("profiles").update({ active: false }).eq("id", data.id);
+      throw new Error("Não foi possível liberar a entrada do vendedor. Tente novamente.");
+    }
+    await supabaseAdmin.from("access_activity").insert({ actor_id: context.userId, target_id: data.id, action: "Acesso de vendedor ativado" });
+    return { ok: true };
+  });
+
 export const deleteSeller = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator(d => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ context, data }) => {
